@@ -20,6 +20,7 @@ internal static partial class Program
     [JsonSerializable(typeof(List<WorkflowRun>))]
     [JsonSerializable(typeof(RunView))]
     [JsonSerializable(typeof(ReleaseRecord))]
+    [JsonSerializable(typeof(Dictionary<string, string>))]
     [JsonSerializable(typeof(JwtClaims))]
     internal sealed partial class ReleaseJson : JsonSerializerContext;
 
@@ -137,12 +138,14 @@ internal static partial class Program
     /// <param name="ReleaseUrl">The release page.</param>
     /// <param name="RunUrl">The release run, or null for a reused release.</param>
     /// <param name="Packages">The released package ids.</param>
+    /// <param name="PackageVersions">The version of each released package id, which differs per family.</param>
     internal sealed record ReleaseRecord(
         string Version,
         string Tag,
         string ReleaseUrl,
         string? RunUrl,
-        List<string> Packages);
+        List<string> Packages,
+        Dictionary<string, string> PackageVersions);
 
     /// <summary>The app JWT claims.</summary>
     /// <param name="Iat">Issued at, in Unix seconds.</param>

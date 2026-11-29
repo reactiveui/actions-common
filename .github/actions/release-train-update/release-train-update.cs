@@ -160,7 +160,7 @@ internal static partial class Program
     }
 
     /// <summary>Finds the version of every package the other repositories supply: this run's release when it has one,
-    /// else the latest release.</summary>
+    /// else the newest stable release of each package family.</summary>
     /// <param name="entry">The repository being updated.</param>
     /// <param name="settings">The train settings.</param>
     /// <param name="results">The earlier levels' results.</param>
@@ -182,27 +182,11 @@ internal static partial class Program
 
             if (results.GetValueOrDefault(source.Name) is { Status: Released } result)
             {
-                foreach (var id in result.Packages)
-                {
-                    packages[id] = new(id, result.Version!, $"{source.Name} (this run)");
-                }
-
+                AddRunPackages(packages, source, result);
                 continue;
             }
 
-            if (await GhAsync(cancellationToken, "api", $"repos/{source.Repository}/releases/latest")
-                .ConfigureAwait(false) is not { ExitStatus.ExitCode: 0, StandardOutput: var latestJson })
-            {
-                Console.WriteLine($"{source.Repository} has no latest release. Its packages stay as they are.");
-                continue;
-            }
-
-            var (version, ids) = ReleasePackages(
-                JsonSerializer.Deserialize(latestJson, TrainJson.Default.GitHubRelease)!);
-            foreach (var id in ids)
-            {
-                packages[id] = new(id, version!, $"{source.Name} (latest release)");
-            }
+            await AddReleasedPackagesAsync(packages, source, cancellationToken).ConfigureAwait(false);
         }
 
         foreach (var id in entry.IgnorePackages)
@@ -538,13 +522,89 @@ internal static partial class Program
             : [];
     }
 
+    /// <summary>Adds the packages <paramref name="source"/> released earlier in this run.</summary>
+    /// <param name="packages">The packages by id.</param>
+    /// <param name="source">The repository that released them.</param>
+    /// <param name="result">Its result from an earlier level.</param>
+    private static void AddRunPackages(Dictionary<string, PackagePin> packages, CatalogEntry source, TrainResult result)
+    {
+        foreach (var id in result.Packages)
+        {
+            var version = result.PackageVersions?.GetValueOrDefault(id) ?? result.Version!;
+            packages[id] = new(id, version, $"{source.Name} (this run)");
+        }
+    }
+
+    /// <summary>Adds the packages from the newest stable release of each of <paramref name="source"/>'s families.</summary>
+    /// <param name="packages">The packages by id.</param>
+    /// <param name="source">The repository to read.</param>
+    /// <param name="cancellationToken">The operation cancellation token.</param>
+    /// <returns>A task that completes when the packages are added.</returns>
+    private static async Task AddReleasedPackagesAsync(
+        Dictionary<string, PackagePin> packages,
+        CatalogEntry source,
+        CancellationToken cancellationToken)
+    {
+        if (await GhAsync(cancellationToken, "api", $"repos/{source.Repository}/releases?per_page=30")
+            .ConfigureAwait(false) is not { ExitStatus.ExitCode: 0, StandardOutput: var releasesJson }
+            || NewestPerFamily(JsonSerializer.Deserialize(releasesJson, TrainJson.Default.ListGitHubRelease)!)
+                is not [_, ..] newest)
+        {
+            Console.WriteLine($"{source.Repository} has no stable release. Its packages stay as they are.");
+            return;
+        }
+
+        foreach (var release in newest)
+        {
+            var (version, ids) = ReleasePackages(release);
+            foreach (var id in ids)
+            {
+                // Releases are newest first, so the first family to supply an id keeps it.
+                _ = packages.TryAdd(id, new(id, version!, $"{source.Name} ({release.TagName})"));
+            }
+        }
+    }
+
+    /// <summary>Keeps the newest stable release of each tag family, such as v and binding-v.</summary>
+    /// <param name="releases">The releases, newest first.</param>
+    /// <returns>The newest stable release of each family, newest first.</returns>
+    private static List<GitHubRelease> NewestPerFamily(List<GitHubRelease> releases)
+    {
+        HashSet<string> families = [with(StringComparer.Ordinal)];
+        List<GitHubRelease> newest = [];
+        foreach (var release in releases)
+        {
+            if (release.Draft is true || release.Prerelease is true)
+            {
+                continue;
+            }
+
+            var version = TagVersion().Match(release.TagName);
+            var family = version.Success ? release.TagName[..version.Index] : release.TagName;
+            if (families.Add(family))
+            {
+                newest.Add(release);
+            }
+        }
+
+        return newest;
+    }
+
     /// <summary>Finds the release version and the ids of the packages attached to it.</summary>
     /// <param name="release">The GitHub release.</param>
     /// <returns>The version and package ids, or no version and no ids when no asset matches.</returns>
     private static (string? Version, List<string> Ids) ReleasePackages(GitHubRelease release)
     {
         const string PackageExtension = ".nupkg";
-        string[] candidates = [release.Name ?? string.Empty, release.TagName, release.TagName.TrimStart('v')];
+
+        // A family tag such as binding-v12.1.0 carries its version after the prefix.
+        string[] candidates =
+        [
+            release.Name ?? string.Empty,
+            release.TagName,
+            release.TagName.TrimStart('v'),
+            TagVersion().Match(release.TagName).Groups["version"].Value,
+        ];
         foreach (var version in candidates)
         {
             if (version is { Length: 0 })
@@ -603,4 +663,9 @@ internal static partial class Program
     /// <returns>The regular expression.</returns>
     [GeneratedRegex(@"(<([A-Za-z_][A-Za-z0-9_.-]*)(?:\s[^>]*)?>)([^<]*)(</\2>)", RegexOptions.CultureInvariant)]
     private static partial Regex PropertyDefinition();
+
+    /// <summary>Matches the version at the end of a release tag, after any family prefix.</summary>
+    /// <returns>The regular expression.</returns>
+    [GeneratedRegex(@"(?<version>\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)$", RegexOptions.CultureInvariant)]
+    private static partial Regex TagVersion();
 }

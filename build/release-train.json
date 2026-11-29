@@ -14,7 +14,7 @@
     "nugetMinutes": 120
   },
   "groups": {
-    "core": ["Primitives", "splat", "ReactiveUI.Binding.SourceGenerators", "ReactiveUI.SourceGenerators", "ReactiveUI"]
+    "core": ["Primitives", "splat", "ReactiveUI.SourceGenerators", "ReactiveUI"]
   },
   "repositories": [
     {
@@ -38,16 +38,21 @@
       }
     },
     {
-      "name": "ReactiveUI.Binding.SourceGenerators",
-      "dependsOn": ["Primitives", "splat"]
+      "name": "AspNetCore.SignalR.Client.Rx",
+      "dependsOn": ["Primitives"],
+      "releaseWorkflow": "BuildDeploy.yml",
+      "releaseInputs": {
+        "bump": "{bump}",
+        "channel": "{channel}"
+      }
     },
     {
       "name": "ReactiveUI.SourceGenerators",
-      "dependsOn": []
+      "dependsOn": ["Primitives", "splat"]
     },
     {
       "name": "ReactiveUI",
-      "dependsOn": ["Primitives", "splat", "ReactiveUI.Binding.SourceGenerators", "ReactiveUI.SourceGenerators"],
+      "dependsOn": ["Primitives", "splat", "ReactiveUI.SourceGenerators"],
       "releaseInputs": {
         "bump": "{bump}",
         "channel": "{channel}"
