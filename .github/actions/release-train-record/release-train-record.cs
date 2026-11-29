@@ -63,7 +63,7 @@ internal static partial class Program
     {
         // A step that did not run wrote no file, which reads as a record with no values.
         var release = await ReadAsync(Path.Combine(workDir, "release.json"), RecordJson.Default.ReleaseRecord)
-            .ConfigureAwait(false) ?? new(null, null, null, null);
+            .ConfigureAwait(false) ?? new(null, null, null, null, null);
         var updates = await ReadAsync(Path.Combine(workDir, "updates.json"), RecordJson.Default.UpdateLog)
             .ConfigureAwait(false) ?? new(null, null);
         var (status, message) = Outcome(name, outcomes, release);
@@ -79,6 +79,7 @@ internal static partial class Program
             NullIfEmpty(runUrl),
             NullIfEmpty(outcomes.PullRequest),
             CloneOrEmpty(release.Packages),
+            release.PackageVersions?.DeepClone() ?? new JsonObject(),
             CloneOrEmpty(updates.Updates),
             CloneOrEmpty(updates.Notes));
         _ = Directory.CreateDirectory(resultDir);
@@ -199,7 +200,13 @@ internal static partial class Program
     /// <param name="Tag">The release tag.</param>
     /// <param name="ReleaseUrl">The release page.</param>
     /// <param name="Packages">The released package ids.</param>
-    internal sealed record ReleaseRecord(string? Version, string? Tag, string? ReleaseUrl, JsonNode? Packages);
+    /// <param name="PackageVersions">The version of each released package id.</param>
+    internal sealed record ReleaseRecord(
+        string? Version,
+        string? Tag,
+        string? ReleaseUrl,
+        JsonNode? Packages,
+        JsonNode? PackageVersions);
 
     /// <summary>The updates.json record the update step wrote.</summary>
     /// <param name="Updates">The version updates.</param>
@@ -218,6 +225,7 @@ internal static partial class Program
     /// <param name="RunUrl">The release run.</param>
     /// <param name="PullRequest">The dependency pull request.</param>
     /// <param name="Packages">The released package ids.</param>
+    /// <param name="PackageVersions">The version of each released package id.</param>
     /// <param name="Updates">The version updates.</param>
     /// <param name="Notes">The versions left alone and why.</param>
     internal sealed record TrainResult(
@@ -232,6 +240,7 @@ internal static partial class Program
         string? RunUrl,
         string? PullRequest,
         JsonNode Packages,
+        JsonNode PackageVersions,
         JsonNode Updates,
         JsonNode Notes);
 }

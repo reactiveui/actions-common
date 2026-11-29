@@ -87,12 +87,13 @@ internal static partial class Program
         }
 
         var branchHead = headOutput.Trim();
-        if (await ReleasesAsync(entry.Repository, cancellationToken).ConfigureAwait(false) is [var newest, ..]
-            && string.Equals(newest.TargetCommitish, branchHead, StringComparison.Ordinal))
+        var existing = await ReleasesAsync(entry.Repository, cancellationToken).ConfigureAwait(false);
+        if (existing is [var newest, ..] && string.Equals(newest.TargetCommitish, branchHead, StringComparison.Ordinal))
         {
             Console.WriteLine($"{entry.Repository} already released {newest.TagName} at {branchHead}. Reusing it.");
             await File.AppendAllTextAsync(outputs, "reused=true\n", cancellationToken).ConfigureAwait(false);
-            return await WriteReleaseAsync(newest, entry.Repository, null, workDir).ConfigureAwait(false);
+            return await WriteReleaseAsync(ReleasesAt(existing, branchHead), entry.Repository, null, workDir)
+                .ConfigureAwait(false);
         }
 
         if (await DispatchAsync(entry, dispatched, timeout.Token).ConfigureAwait(false) is not { } runId)
@@ -136,14 +137,14 @@ internal static partial class Program
         CancellationToken cancellationToken)
     {
         var releases = await ReleasesAsync(repository, cancellationToken).ConfigureAwait(false);
-        if (FindRelease(releases, run.HeadSha, dispatched) is not { } release)
+        if (FindReleases(releases, run.HeadSha, dispatched) is not [_, ..] made)
         {
             Console.WriteLine(
                 $"::error::{runUrl} succeeded, but {repository} has no release for commit {run.HeadSha}.");
             return Failure;
         }
 
-        return await WriteReleaseAsync(release, repository, runUrl, workDir).ConfigureAwait(false);
+        return await WriteReleaseAsync(made, repository, runUrl, workDir).ConfigureAwait(false);
     }
 
     /// <summary>Starts the release workflow and finds the run it started.</summary>
@@ -269,30 +270,47 @@ internal static partial class Program
         return null;
     }
 
-    /// <summary>Picks the release the run made: the one for its commit, else the first created since the dispatch.</summary>
+    /// <summary>Picks the releases the run made: every release for its commit, else the first created since the dispatch.</summary>
     /// <param name="releases">The published releases, newest first.</param>
     /// <param name="headSha">The commit the run built.</param>
     /// <param name="dispatched">The earliest time the release can have been made.</param>
-    /// <returns>The release, or null when there is none.</returns>
-    private static GitHubRelease? FindRelease(List<GitHubRelease> releases, string headSha, DateTimeOffset dispatched)
+    /// <returns>The releases, newest first, or an empty list when there is none.</returns>
+    private static List<GitHubRelease> FindReleases(List<GitHubRelease> releases, string headSha, DateTimeOffset dispatched)
     {
-        foreach (var candidate in releases)
+        // A repository that ships several package families, such as ReactiveUI.SourceGenerators, makes one release
+        // per family from the same commit.
+        if (ReleasesAt(releases, headSha) is [_, ..] atCommit)
         {
-            if (string.Equals(candidate.TargetCommitish, headSha, StringComparison.Ordinal))
-            {
-                return candidate;
-            }
+            return atCommit;
         }
 
         foreach (var candidate in releases)
         {
             if (candidate.CreatedAt >= dispatched)
             {
-                return candidate;
+                return [candidate];
             }
         }
 
-        return null;
+        return [];
+    }
+
+    /// <summary>Lists the releases whose tag points at <paramref name="commit"/>.</summary>
+    /// <param name="releases">The published releases, newest first.</param>
+    /// <param name="commit">The commit sha.</param>
+    /// <returns>The matching releases, newest first.</returns>
+    private static List<GitHubRelease> ReleasesAt(List<GitHubRelease> releases, string commit)
+    {
+        List<GitHubRelease> matches = [];
+        foreach (var candidate in releases)
+        {
+            if (string.Equals(candidate.TargetCommitish, commit, StringComparison.Ordinal))
+            {
+                matches.Add(candidate);
+            }
+        }
+
+        return matches;
     }
 
     /// <summary>Lists the repository's newest releases, without drafts.</summary>
@@ -308,34 +326,46 @@ internal static partial class Program
         return releases;
     }
 
-    /// <summary>Writes release.json with the version, tag, URLs and package ids of the release.</summary>
-    /// <param name="release">The release.</param>
+    /// <summary>Writes release.json with the version, tag, URLs and package ids of the releases.</summary>
+    /// <param name="releases">The releases made at one commit, newest first; the first names the record.</param>
     /// <param name="repository">The repository, as owner/name.</param>
     /// <param name="runUrl">The release run, or null for a reused release.</param>
     /// <param name="workDir">The folder for release.json.</param>
     /// <returns>The exit code.</returns>
     private static async Task<int> WriteReleaseAsync(
-        GitHubRelease release,
+        List<GitHubRelease> releases,
         string repository,
         string? runUrl,
         string workDir)
     {
-        if (ReleasePackages(release) is not ({ } version, [_, ..] packages))
+        string? firstVersion = null;
+        List<string> packages = [];
+        Dictionary<string, string> packageVersions = [with(StringComparer.OrdinalIgnoreCase)];
+        foreach (var release in releases)
         {
-            Console.WriteLine($"::error::Release {release.TagName} in {repository} has no .nupkg assets.");
-            return Failure;
+            if (ReleasePackages(release) is not ({ } version, [_, ..] ids))
+            {
+                Console.WriteLine($"::error::Release {release.TagName} in {repository} has no .nupkg assets.");
+                return Failure;
+            }
+
+            firstVersion ??= version;
+            foreach (var id in ids)
+            {
+                if (packageVersions.TryAdd(id, version))
+                {
+                    packages.Add(id);
+                }
+            }
+
+            Console.WriteLine($"Using {release.TagName} {version}: {string.Join(", ", ids)}");
         }
 
+        var first = releases[0];
         var record = JsonSerializer.SerializeToUtf8Bytes(
-            new(
-    version,
-    release.TagName,
-    release.HtmlUrl,
-    runUrl,
-    packages),
+            new(firstVersion!, first.TagName, first.HtmlUrl, runUrl, packages, packageVersions),
             ReleaseJson.Default.ReleaseRecord);
         await File.WriteAllBytesAsync(Path.Combine(workDir, "release.json"), record).ConfigureAwait(false);
-        Console.WriteLine($"Using {version}: {string.Join(", ", packages)}");
         return 0;
     }
 
@@ -345,7 +375,15 @@ internal static partial class Program
     private static (string? Version, List<string> Ids) ReleasePackages(GitHubRelease release)
     {
         const string PackageExtension = ".nupkg";
-        string[] candidates = [release.Name ?? string.Empty, release.TagName, release.TagName.TrimStart('v')];
+
+        // A family tag such as binding-v12.1.0 carries its version after the prefix.
+        string[] candidates =
+        [
+            release.Name ?? string.Empty,
+            release.TagName,
+            release.TagName.TrimStart('v'),
+            TagVersion().Match(release.TagName).Groups["version"].Value,
+        ];
         foreach (var version in candidates)
         {
             if (version is { Length: 0 })
@@ -390,4 +428,9 @@ internal static partial class Program
     /// <returns>The regular expression.</returns>
     [GeneratedRegex(@"/actions/runs/(\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex RunLink();
+
+    /// <summary>Matches the version at the end of a release tag, after any family prefix.</summary>
+    /// <returns>The regular expression.</returns>
+    [GeneratedRegex(@"(?<version>\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)$", RegexOptions.CultureInvariant)]
+    private static partial Regex TagVersion();
 }

@@ -29,6 +29,7 @@ internal static partial class Program
     [JsonSerializable(typeof(TrainResult))]
     [JsonSerializable(typeof(UpdateLog))]
     [JsonSerializable(typeof(GitHubRelease))]
+    [JsonSerializable(typeof(List<GitHubRelease>))]
     [JsonSerializable(typeof(List<PullRequestItem>))]
     [JsonSerializable(typeof(List<CheckRun>))]
     [JsonSerializable(typeof(JwtClaims))]
@@ -389,7 +390,13 @@ internal static partial class Program
     /// <param name="Status">The result status.</param>
     /// <param name="Version">The released version.</param>
     /// <param name="Packages">The released package ids.</param>
-    internal sealed record TrainResult(string Name, string? Status, string? Version, List<string> Packages);
+    /// <param name="PackageVersions">The version of each released package id, or null in a result that names one version.</param>
+    internal sealed record TrainResult(
+        string Name,
+        string? Status,
+        string? Version,
+        List<string> Packages,
+        Dictionary<string, string>? PackageVersions);
 
     /// <summary>The version updates and notes for the result step.</summary>
     /// <param name="Updates">The updates made.</param>
@@ -408,10 +415,14 @@ internal static partial class Program
     /// <param name="TagName">The tag.</param>
     /// <param name="Name">The title.</param>
     /// <param name="Assets">The attached files.</param>
+    /// <param name="Draft">Whether it is a draft.</param>
+    /// <param name="Prerelease">Whether it is a pre-release.</param>
     internal sealed record GitHubRelease(
         [property: JsonPropertyName("tag_name")] string TagName,
         string? Name,
-        List<ReleaseAsset> Assets);
+        List<ReleaseAsset> Assets,
+        bool? Draft,
+        bool? Prerelease);
 
     /// <summary>A file attached to a release.</summary>
     /// <param name="Name">The file name.</param>

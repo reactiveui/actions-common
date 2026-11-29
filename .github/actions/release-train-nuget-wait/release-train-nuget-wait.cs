@@ -40,8 +40,14 @@ internal static partial class Program
         var release = JsonSerializer.Deserialize(
             await File.ReadAllBytesAsync(releasePath).ConfigureAwait(false),
             NuGetJson.Default.ReleaseRecord)!;
-        var version = release.Version.Split('+')[0].ToLowerInvariant();
-        HashSet<string> pending = [with(StringComparer.OrdinalIgnoreCase), .. release.Packages];
+        Dictionary<string, string> pending = [with(StringComparer.OrdinalIgnoreCase)];
+        foreach (var id in release.Packages)
+        {
+            // Each package family in a release can carry its own version.
+            var version = release.PackageVersions?.GetValueOrDefault(id) ?? release.Version;
+            pending[id] = version.Split('+')[0].ToLowerInvariant();
+        }
+
         using var timeout = new CancellationTokenSource(
             TimeSpan.FromMinutes(
     int.Parse(timeoutMinutes, CultureInfo.InvariantCulture)),
@@ -50,7 +56,7 @@ internal static partial class Program
         // Restore reads the flat container, so a version listed there is ready for the next repository.
         while (true)
         {
-            await RemoveListedAsync(pending, version).ConfigureAwait(false);
+            await RemoveListedAsync(pending).ConfigureAwait(false);
             if (pending.Count is 0)
             {
                 return 0;
@@ -58,9 +64,13 @@ internal static partial class Program
 
             if (timeout.IsCancellationRequested)
             {
-                Console.WriteLine($"::error::NuGet did not list {version} of {string.Join(
-                    ", ",
-                    pending)} within {timeoutMinutes} minutes.");
+                List<string> missing = [];
+                foreach (var (id, version) in pending)
+                {
+                    missing.Add($"{id} {version}");
+                }
+
+                Console.WriteLine($"::error::NuGet did not list {string.Join(", ", missing)} within {timeoutMinutes} minutes.");
                 return Failure;
             }
 
@@ -85,14 +95,13 @@ internal static partial class Program
         }
     }
 
-    /// <summary>Removes the packages whose flat container index lists the version.</summary>
-    /// <param name="pending">The package ids not yet listed.</param>
-    /// <param name="version">The normalised version.</param>
+    /// <summary>Removes the packages whose flat container index lists their version.</summary>
+    /// <param name="pending">The package ids NuGet has to list, with the normalised version each waits for.</param>
     /// <returns>A task that completes after one look at every pending package.</returns>
-    private static async Task RemoveListedAsync(HashSet<string> pending, string version)
+    private static async Task RemoveListedAsync(Dictionary<string, string> pending)
     {
-        string[] ids = [.. pending];
-        foreach (var id in ids)
+        KeyValuePair<string, string>[] waiting = [.. pending];
+        foreach (var (id, version) in waiting)
         {
             try
             {
@@ -124,7 +133,8 @@ internal static partial class Program
     /// <summary>The release.json record the release step wrote.</summary>
     /// <param name="Version">The released version.</param>
     /// <param name="Packages">The released package ids.</param>
-    internal sealed record ReleaseRecord(string Version, List<string> Packages);
+    /// <param name="PackageVersions">The version of each package id, or null in a record that names one version.</param>
+    internal sealed record ReleaseRecord(string Version, List<string> Packages, Dictionary<string, string>? PackageVersions);
 
     /// <summary>A NuGet flat container package index.</summary>
     /// <param name="Versions">The listed versions.</param>
