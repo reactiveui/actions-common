@@ -19,18 +19,22 @@
   "repositories": [
     {
       "name": "Primitives",
+      "adminMerge": true,
       "dependsOn": []
     },
     {
       "name": "splat",
+      "adminMerge": true,
       "dependsOn": ["Primitives"]
     },
     {
       "name": "punchclock",
+      "adminMerge": true,
       "dependsOn": ["Primitives"]
     },
     {
       "name": "refit",
+      "adminMerge": true,
       "dependsOn": ["Primitives"],
       "releaseInputs": {
         "bump": "{bump}",
@@ -39,6 +43,7 @@
     },
     {
       "name": "AspNetCore.SignalR.Client.Rx",
+      "adminMerge": true,
       "dependsOn": ["Primitives"],
       "releaseWorkflow": "BuildDeploy.yml",
       "releaseInputs": {
@@ -48,10 +53,12 @@
     },
     {
       "name": "ReactiveUI.SourceGenerators",
+      "adminMerge": true,
       "dependsOn": ["Primitives", "splat"]
     },
     {
       "name": "ReactiveUI",
+      "adminMerge": true,
       "dependsOn": ["Primitives", "splat", "ReactiveUI.SourceGenerators"],
       "releaseInputs": {
         "bump": "{bump}",
@@ -60,6 +67,7 @@
     },
     {
       "name": "ReactiveUI.Avalonia",
+      "adminMerge": true,
       "dependsOn": ["Primitives", "splat", "ReactiveUI"],
       "releaseInputs": {
         "bump": "{bump}",
@@ -68,18 +76,22 @@
     },
     {
       "name": "ReactiveUI.Validation",
+      "adminMerge": true,
       "dependsOn": ["splat", "ReactiveUI"]
     },
     {
       "name": "Akavache",
+      "adminMerge": true,
       "dependsOn": ["Primitives", "splat", "ReactiveUI", "ReactiveUI.SourceGenerators"]
     },
     {
       "name": "Fusillade",
+      "adminMerge": true,
       "dependsOn": ["Primitives", "splat", "punchclock", "Akavache"]
     },
     {
       "name": "ReactiveUI.Uno",
+      "adminMerge": true,
       "dependsOn": ["Primitives", "splat", "ReactiveUI", "ReactiveUI.SourceGenerators"],
       "releaseInputs": {
         "bump": "{bump}",
@@ -88,14 +100,17 @@
     },
     {
       "name": "Sextant",
+      "adminMerge": true,
       "dependsOn": ["ReactiveUI", "ReactiveUI.Avalonia"]
     },
     {
       "name": "Splat.DI.SourceGenerator",
+      "adminMerge": true,
       "dependsOn": ["splat", "ReactiveUI", "ReactiveUI.SourceGenerators"]
     },
     {
       "name": "Maui.Plugins.Popup",
+      "adminMerge": true,
       "dependsOn": ["ReactiveUI"]
     }
   ]
