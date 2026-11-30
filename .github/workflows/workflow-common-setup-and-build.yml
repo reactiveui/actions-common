@@ -5,7 +5,8 @@ permissions:
   actions: write   # deletes the per-OS coverage artifacts
 
 concurrency:
-  group: common-build-${{ github.workflow }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  # The source folder and solution keep two build calls from one caller workflow from cancelling each other.
+  group: common-build-${{ github.workflow }}-${{ inputs.srcFolder }}-${{ inputs.solutionFile }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') }}
 
 on:
