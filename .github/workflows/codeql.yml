@@ -10,13 +10,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  security-events: write
   contents: read
   packages: read
   actions: read
 
 jobs:
   codeql:
+    permissions:
+      security-events: write
+      contents: read
+      packages: read
+      actions: read
     uses: ./.github/workflows/workflow-common-codeql.yml
     with:
       analyzeCSharp: false

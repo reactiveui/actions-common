@@ -1,7 +1,6 @@
 name: Common CodeQL Analysis
 
 permissions:
-  security-events: write
   contents: read
   packages: read
   actions: read
@@ -75,6 +74,11 @@ jobs:
   # Code is analysed when code changes and GitHub Actions when .github changes. A skipped job still passes a
   # required check.
   analyze-csharp:
+    permissions:
+      security-events: write
+      contents: read
+      packages: read
+      actions: read
     name: Analyze C#
     needs: changes
     if: ${{ !cancelled() && inputs.analyzeCSharp && needs.changes.outputs.code != 'false' }}
@@ -117,6 +121,11 @@ jobs:
         category: "/language:csharp"
 
   analyze-actions:
+    permissions:
+      security-events: write
+      contents: read
+      packages: read
+      actions: read
     name: Analyze GitHub Actions
     needs: changes
     if: ${{ !cancelled() && inputs.analyzeActions && needs.changes.outputs.workflows != 'false' }}
@@ -140,6 +149,11 @@ jobs:
         category: "/language:actions"
 
   analyze-javascript:
+    permissions:
+      security-events: write
+      contents: read
+      packages: read
+      actions: read
     name: Analyze JavaScript
     needs: changes
     if: ${{ !cancelled() && inputs.analyzeJavaScript && needs.changes.outputs.code != 'false' }}

@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: reactiveui/actions-common/.github/workflows/workflow-common-setup-and-build.yml@main
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-setup-and-build.yml@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
     with:
       installWorkloads: true
     secrets:
@@ -51,9 +51,11 @@ Grant the permissions listed at the top of the workflow file. Each input has a `
 ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main/.github/workflows/ci-build.yml)
 is a working example.
 
-## Every repository uses `@main`
+## Every repository pins a commit on `main`
 
-Repositories call these workflows at `@main`. A change merged here reaches every repository on its next run.
+Repositories call these workflows by the commit SHA of `main`, with `# main` after it. Renovate opens a pull
+request in each repository when `main` moves and merges it on its own. A change merged here reaches every
+repository once that pull request merges.
 
 This repository has no CI that runs the reusable workflows. The repositories that call them are the test.
 
@@ -188,8 +190,8 @@ environment. SafeSign reads them from there.
 
 CodeQL's [`actions/unpinned-tag`](https://codeql.github.com/codeql-query-help/actions/actions-unpinned-tag/) query
 flags any action that a workflow references by a tag or branch, such as `@main`. It trusts only GitHub's own
-publishers. Every ReactiveUI repository calls this repository at `@main` on purpose. Without the pack, CodeQL would
-flag every shared workflow in every repository.
+publishers. The reusable workflows here call this repository's own actions at `@main` on purpose. Without the pack,
+CodeQL would flag every one of those calls.
 
 The pack adds `reactiveui` to the owners CodeQL trusts. Actions from any other owner are still flagged.
 `workflow-common-codeql.yml` loads the pack when it analyses GitHub Actions.
@@ -324,7 +326,8 @@ and the rules in `.github/renovate.json`.
   one exact image or commit. Renovate updates the digest on the day a new version appears.
 - **Trusted updates merge on their own.** These are minor, patch and digest updates to those actions, and digest
   updates to `mcr.microsoft.com`, `ghcr.io/reactiveui` and `docker/dockerfile` images.
-- **`reactiveui/*` actions stay on `@main`.** Every repository picks up a shared change on its next run.
+- **`reactiveui/*` actions are pinned to a commit on `main`.** Renovate updates the commit as soon as `main` moves
+  and merges the update on its own.
 - **The SafeSign version is tracked** through the `# renovate:` comment in the `certum-sign` action.
 
 ## Why there is no dependency cache
