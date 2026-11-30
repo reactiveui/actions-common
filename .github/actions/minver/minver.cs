@@ -1,5 +1,5 @@
 #!/usr/bin/env dotnet run
-// Copyright (c) 2019-2026 ReactiveUI and Contributors. All rights reserved.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 // Process start looks in the app's own folder before PATH, so an app named minver would run itself instead of the tool.
