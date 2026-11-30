@@ -14,7 +14,6 @@ shared pieces that do that work. Each repository calls them instead of keeping i
 - [How a version is chosen](#how-a-version-is-chosen)
 - [Independent release streams](#independent-release-streams)
 - [Package signing](#package-signing)
-- [The CodeQL pack](#the-codeql-pack)
 - [The release train](#the-release-train)
 - [How dependencies stay current](#how-dependencies-stay-current)
 - [Why there is no dependency cache](#why-there-is-no-dependency-cache)
@@ -27,7 +26,6 @@ shared pieces that do that work. Each repository calls them instead of keeping i
   is a whole GitHub Actions workflow that another repository runs with `uses:`.
 - **Composite actions.** A [composite action](https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action)
   is a group of steps that a workflow runs as one step.
-- **A CodeQL pack.** This pack tells CodeQL to trust actions published by this organisation.
 
 ## Calling a workflow
 
@@ -183,25 +181,6 @@ virtual display or PKCS #11 library. The action then checks each package with `d
 environment. SafeSign reads them from there.
 
 **Which formats.** The action signs `.nupkg` files only.
-
-## The CodeQL pack
-
-`codeql/actions-trusted-owners` is published as `reactiveui/actions-trusted-owners`.
-
-CodeQL's [`actions/unpinned-tag`](https://codeql.github.com/codeql-query-help/actions/actions-unpinned-tag/) query
-flags any action that a workflow references by a tag or branch, such as `@main`. It trusts only GitHub's own
-publishers. The reusable workflows here call this repository's own actions at `@main` on purpose. Without the pack,
-CodeQL would flag every one of those calls.
-
-The pack adds `reactiveui` to the owners CodeQL trusts. Actions from any other owner are still flagged.
-`workflow-common-codeql.yml` loads the pack when it analyses GitHub Actions.
-
-- **Its version counts commits.** The patch number is the number of commits that changed the pack. Every change
-  publishes a new version on its own.
-- **Its settings live in `qlpack.yml`.** The CodeQL CLI ignores `extensionTargets` in `codeql-pack.yml`. GitHub's
-  [model pack guide](https://docs.github.com/en/code-security/codeql-cli/using-the-advanced-functionality-of-the-codeql-cli/creating-and-working-with-codeql-packs)
-  describes the format.
-- **It is public.** Each repository downloads it with its own `GITHUB_TOKEN`, which cannot read private packages.
 
 ## The release train
 

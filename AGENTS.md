@@ -11,8 +11,8 @@ This file guides coding agents working in this repository.
 
 ## What This Repository Is
 
-This repository holds the GitHub Actions every ReactiveUI repository shares: reusable workflows, composite
-actions and a CodeQL model pack. README.md describes each one.
+This repository holds the GitHub Actions every ReactiveUI repository shares: reusable workflows and composite
+actions. README.md describes each one.
 
 **CRITICAL:** Every repository calls this one by a commit SHA on `main`. Renovate moves each repository to the new
 commit and merges the update on its own. A change pushed to `main` reaches every repository once that update
@@ -28,9 +28,7 @@ failing log before proposing a cause.
 - Compile scripts in place with `dotnet build path/to/action.cs`. `Directory.Build.props` applies the
   StyleSharp, PerformanceSharp and SecuritySharp analyzers and treats warnings as errors.
 - All actions use file-based apps. Their `action.yml` passes any shared source paths as MSBuild properties to `dotnet run --file`.
-- `publish-codeql-model-pack.yml` runs on a push to `main` that changes its files. Watch it with `gh run list` and
-  read failures with `gh run view <id> --log-failed`.
-- The other workflows only run from a calling repository. Check a change there.
+- The reusable workflows only run from a calling repository. Check a change there.
 
 ## C# Scripts
 
@@ -46,23 +44,24 @@ workflow needs logic, put it in a composite action here and call it with
 `action.yml`:
 
 ```yaml
-- name: Stamp pack version
+- name: Resolve release tag
   shell: bash
   env:
-    PACK_DIR: ${{ inputs.pack-dir }}
+    VERSION_OVERRIDE: ${{ inputs.version-override }}
+    TAG_PREFIX: ${{ inputs.tag-prefix }}
   working-directory: ${{ runner.temp }}
-  run: dotnet run --file "$GITHUB_ACTION_PATH/codeql-pack-version.cs" -- "$PACK_DIR"
+  run: dotnet run --file "$GITHUB_ACTION_PATH/release-tag-resolve.cs" -- "$VERSION_OVERRIDE" "$TAG_PREFIX"
 ```
 
-`codeql-pack-version.cs`:
+`release-tag-resolve.cs`:
 
 ```csharp
 using System.Diagnostics;
 using static System.Environment;
 
-if (args is not [var packDir])
+if (args is not [var versionOverride, var tagPrefix])
 {
-    Console.WriteLine("::error::Expected the pack directory argument.");
+    Console.WriteLine("::error::Expected the version override and tag prefix arguments.");
     return 2;
 }
 
@@ -70,7 +69,7 @@ Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
 
 // ...
 
-File.AppendAllLines(GetEnvironmentVariable("GITHUB_OUTPUT")!, [$"version={version}"]);
+File.AppendAllLines(GetEnvironmentVariable("GITHUB_OUTPUT")!, [$"tag={tagPrefix}{versionOverride}"]);
 return 0;
 ```
 
@@ -158,14 +157,6 @@ Use the newest C# the .NET 11 SDK accepts:
   `CERTUM_CERT_FINGERPRINT`. Do not pass them as arguments.
 - **Only NuGet packages are signed.** Add other formats when a repository needs them.
 
-## The CodeQL Pack
-
-- **Do not bump the patch version by hand.** `publish-codeql-model-pack.yml` sets it to the number of commits that
-  changed the pack. Change `major.minor` in `qlpack.yml` when the pack needs a new line.
-- **Keep the metadata in `qlpack.yml`.** The CLI ignores `extensionTargets` in `codeql-pack.yml`. See GitHub's
-  [model pack guide](https://docs.github.com/en/code-security/codeql-cli/using-the-advanced-functionality-of-the-codeql-cli/creating-and-working-with-codeql-packs).
-- **Keep the package public.** Calling repositories read it with their own `GITHUB_TOKEN`.
-
 ## The Release Train
 
 - `release-train.yml` and `release-train-level.yml` run in this repository only. Other repositories do not call them.
@@ -186,6 +177,8 @@ Use the newest C# the .NET 11 SDK accepts:
   `ghcr.io/reactiveui` and `docker/dockerfile` images, automatically. Change those rules in the preset, not here.
 - Other repositories pin `reactiveui/*` actions by commit SHA with a `# main` comment. Renovate updates the SHA
   with no release delay and merges it on its own.
+- This repository's calls to its own actions stay on `@main`. `.github/renovate.json` turns Renovate off for them.
+  A pin here would point at an older commit of the same repository, and each merged repin would start the next.
 - A Dockerfile `ARG` with a `# renovate: datasource=... depName=...` comment on the line above is tracked.
 
 ## Skipping Jobs by Changed Files
@@ -206,7 +199,6 @@ Use the newest C# the .NET 11 SDK accepts:
   On Windows, saving the package cache took longer than a cold restore.
 - **Workload restore stays driven by the solution.** An explicit workload list goes stale whenever a repository
   adds a target framework.
-- **The CodeQL publish job runs on the plain runner**, not inside a container.
 - **Coverage artifacts are merged with
   [`actions/upload-artifact/merge`](https://github.com/actions/upload-artifact/blob/main/merge/README.md).** Do not search the repository's artifact
   list; a large repository holds over 100,000 artifacts.
