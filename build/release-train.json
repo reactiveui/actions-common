@@ -44,12 +44,7 @@
     {
       "name": "AspNetCore.SignalR.Client.Rx",
       "adminMerge": true,
-      "dependsOn": ["Primitives"],
-      "releaseWorkflow": "BuildDeploy.yml",
-      "releaseInputs": {
-        "bump": "{bump}",
-        "channel": "{channel}"
-      }
+      "dependsOn": ["Primitives"]
     },
     {
       "name": "ReactiveUI.SourceGenerators",
