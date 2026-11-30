@@ -152,7 +152,7 @@ jobs:
     steps:
       - name: Detect changed areas
         id: changes
-        uses: reactiveui/actions-common/.github/actions/detect-changes@main
+        uses: reactiveui/actions-common/.github/actions/detect-changes@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
 
   sonarcloud:
     needs: changes
@@ -175,7 +175,7 @@ jobs:
 
       - name: Setup .NET Environment
         id: environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: reactiveui/actions-common/.github/actions/dotnet-environment@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
@@ -187,7 +187,7 @@ jobs:
           minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
 
       - name: SonarCloud begin
-        uses: reactiveui/actions-common/.github/actions/sonarcloud@main
+        uses: reactiveui/actions-common/.github/actions/sonarcloud@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
         with:
           mode: begin
           project-key: ${{ inputs.sonarProjectKey }}
@@ -202,7 +202,7 @@ jobs:
           working-directory: ${{ inputs.srcFolder }}
 
       - name: Build
-        uses: reactiveui/actions-common/.github/actions/dotnet-build@main
+        uses: reactiveui/actions-common/.github/actions/dotnet-build@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
@@ -213,13 +213,13 @@ jobs:
       # provide. Without it they run no tests and add no coverage.
       - name: Install Windows App Runtime
         if: inputs.installWindowsAppRuntime == true
-        uses: reactiveui/actions-common/.github/actions/windows-app-runtime@main
+        uses: reactiveui/actions-common/.github/actions/windows-app-runtime@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
         with:
           version: ${{ inputs.windowsAppRuntimeVersion }}
 
       - name: Test
         if: inputs.performTests == true
-        uses: reactiveui/actions-common/.github/actions/dotnet-test@main
+        uses: reactiveui/actions-common/.github/actions/dotnet-test@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
@@ -231,7 +231,7 @@ jobs:
       - name: SonarCloud end
         # A failed build or test still uploads partial analysis.
         if: always()
-        uses: reactiveui/actions-common/.github/actions/sonarcloud@main
+        uses: reactiveui/actions-common/.github/actions/sonarcloud@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
         with:
           mode: end
           project-key: ${{ inputs.sonarProjectKey }}
