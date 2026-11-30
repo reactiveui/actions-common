@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file guides coding agents working in this repository.
 
 ## Zero Tolerance Policy
 
@@ -224,7 +224,7 @@ Use the newest C# the .NET 11 SDK accepts:
 
 ## Writing Docs
 
-These rules cover README.md, CLAUDE.md and every other doc in the repository.
+These rules cover README.md, AGENTS.md and every other doc in the repository.
 
 ### Who you write for
 
