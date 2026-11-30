@@ -2,7 +2,6 @@ name: Common .NET setup and build workflow
 
 permissions:
   contents: read
-  actions: write   # deletes the per-OS coverage artifacts
 
 concurrency:
   # The source folder and solution keep two build calls from one caller workflow from cancelling each other.
@@ -304,6 +303,9 @@ jobs:
 
   # The results are checked directly because the changes job skips on events other than push and pull_request.
   collect-coverage:
+    permissions:
+      contents: read
+      actions: write   # deletes the per-OS coverage artifacts
     needs:
       - build-windows
       - build-unix

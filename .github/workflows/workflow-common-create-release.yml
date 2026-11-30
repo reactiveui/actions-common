@@ -1,7 +1,7 @@
 name: Common GitHub release creation workflow
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_call:
@@ -48,6 +48,8 @@ on:
 
 jobs:
   create-release:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Download packages

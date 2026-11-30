@@ -1,7 +1,7 @@
 name: Common .NET build and release workflow (unsigned)
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_call:
@@ -44,6 +44,8 @@ on:
 
 jobs:
   build-release:
+    permissions:
+      contents: write
     runs-on: windows-latest
     outputs:
       semver2: ${{ steps.environment.outputs.nbgv-semver2 }}

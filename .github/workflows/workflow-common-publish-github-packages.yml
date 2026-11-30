@@ -1,7 +1,7 @@
 name: Common publish to GitHub Packages workflow
 
 permissions:
-  packages: write
+  contents: read
 
 on:
   workflow_call:
@@ -13,6 +13,8 @@ on:
 
 jobs:
   publish-github-packages:
+    permissions:
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - name: Download packages

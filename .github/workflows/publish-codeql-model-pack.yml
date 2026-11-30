@@ -13,10 +13,12 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   publish:
+    permissions:
+      contents: read
+      packages: write
     name: Publish pack
     runs-on: ubuntu-latest
     env:
