@@ -50,7 +50,7 @@ internal static partial class Program
     /// <summary>The time between two looks at the pull request checks.</summary>
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
 
-    /// <summary>How long to wait for required checks before waiting for every check instead.</summary>
+    /// <summary>How long to give required checks to appear before considering a merge without them.</summary>
     private static readonly TimeSpan RequiredChecksGrace = TimeSpan.FromMinutes(3);
 
     /// <summary>Runs the update.</summary>
@@ -424,13 +424,21 @@ internal static partial class Program
         {
             while (await poll.WaitForNextTickAsync(timeout.Token).ConfigureAwait(false))
             {
-                // Required checks decide the merge. A repository with no required checks waits for every check instead.
-                var checks = await ChecksAsync(pullRequest, required: true, timeout.Token).ConfigureAwait(false);
-                if (checks is [] && clock.GetUtcNow() - started > RequiredChecksGrace)
+                // Required checks can appear after the first jobs finish.
+                var requiredChecks = await ChecksAsync(pullRequest, required: true, timeout.Token)
+                    .ConfigureAwait(false);
+                if (requiredChecks is [] && clock.GetUtcNow() - started <= RequiredChecksGrace)
                 {
-                    checks = await ChecksAsync(pullRequest, required: false, timeout.Token).ConfigureAwait(false);
+                    continue;
                 }
 
+                var checks = await ChecksAsync(pullRequest, required: false, timeout.Token).ConfigureAwait(false);
+                if (checks is [])
+                {
+                    continue;
+                }
+
+                checks.AddRange(requiredChecks);
                 var (failed, pending) = Tally(checks);
                 if (failed is not [])
                 {
@@ -440,7 +448,7 @@ internal static partial class Program
                     return Failure;
                 }
 
-                if (checks is [] || pending)
+                if (pending)
                 {
                     continue;
                 }
