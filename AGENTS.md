@@ -14,8 +14,9 @@ This file guides coding agents working in this repository.
 This repository holds the GitHub Actions every ReactiveUI repository shares: reusable workflows, composite
 actions and a CodeQL model pack. README.md describes each one.
 
-**CRITICAL:** Every repository calls this one at `@main`. A change pushed to `main` reaches every repository on
-its next run.
+**CRITICAL:** Every repository calls this one by a commit SHA on `main`. Renovate moves each repository to the new
+commit and merges the update on its own. A change pushed to `main` reaches every repository once that update
+merges. Inside this repository, workflows call its own actions at `@main`.
 
 ## Verifying a Change
 
@@ -183,7 +184,8 @@ Use the newest C# the .NET 11 SDK accepts:
 - The preset pins Docker images and `actions/*`, `github/*` and `microsoft/*` actions by digest with no release
   delay. It merges minor, patch and digest updates to those actions, and digest updates to `mcr.microsoft.com`,
   `ghcr.io/reactiveui` and `docker/dockerfile` images, automatically. Change those rules in the preset, not here.
-- `reactiveui/*` actions stay on `@main`. Do not pin them.
+- Other repositories pin `reactiveui/*` actions by commit SHA with a `# main` comment. Renovate updates the SHA
+  with no release delay and merges it on its own.
 - A Dockerfile `ARG` with a `# renovate: datasource=... depName=...` comment on the line above is tracked.
 
 ## Skipping Jobs by Changed Files
