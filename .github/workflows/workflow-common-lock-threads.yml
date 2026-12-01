@@ -30,10 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+      - uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
-      - uses: reactiveui/actions-common/.github/actions/lock-threads@main
+      - uses: $/.github/actions/lock-threads
         env:
           GH_TOKEN: ${{ github.token }}
           INACTIVE_DAYS: ${{ inputs.inactiveDays }}

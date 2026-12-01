@@ -108,7 +108,8 @@ script is a `.cs` file next to the `action.yml` that runs it, and the step start
 ```
 
 A reusable workflow cannot read files in this repository. A workflow that needs logic calls a composite action
-instead, for example `uses: reactiveui/actions-common/.github/actions/release-tag-resolve@main`. Besides the
+instead, for example `uses: $/.github/actions/release-tag-resolve`. The `$/` prefix resolves to this repository
+at the commit that is running, with no checkout, so a caller's pin covers the actions too. Besides the
 actions above, this repository holds one small action for each such step, such as `release-inputs-validate`,
 `github-release-create`, `benchmark-run` and the `release-train-*` actions.
 

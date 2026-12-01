@@ -48,7 +48,7 @@ jobs:
 
     steps:
       - name: Benchmark base
-        uses: reactiveui/actions-common/.github/actions/dotnet-benchmarks@main
+        uses: $/.github/actions/dotnet-benchmarks
         with:
           revision: ${{ inputs.base }}
           projects: ${{ inputs.projects }}
@@ -58,7 +58,7 @@ jobs:
           dotnet-versions: ${{ inputs.dotnetVersions }}
 
       - name: Benchmark head
-        uses: reactiveui/actions-common/.github/actions/dotnet-benchmarks@main
+        uses: $/.github/actions/dotnet-benchmarks
         with:
           revision: ${{ inputs.head }}
           projects: ${{ inputs.projects }}
@@ -68,7 +68,7 @@ jobs:
           dotnet-versions: ${{ inputs.dotnetVersions }}
 
       - name: Compare base and head
-        uses: reactiveui/actions-common/.github/actions/benchmark-compare@main
+        uses: $/.github/actions/benchmark-compare
         with:
           base-folder: ${{ runner.temp }}/benchmark-ab/base
           head-folder: ${{ runner.temp }}/benchmark-ab/head

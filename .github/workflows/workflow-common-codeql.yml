@@ -69,7 +69,7 @@ jobs:
     steps:
     - name: Detect changed areas
       id: changes
-      uses: reactiveui/actions-common/.github/actions/detect-changes@main
+      uses: $/.github/actions/detect-changes
 
   # Code is analysed when code changes and GitHub Actions when .github changes. A skipped job still passes a
   # required check.
@@ -93,7 +93,7 @@ jobs:
         fetch-depth: 0
 
     - name: Setup .NET Environment
-      uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+      uses: $/.github/actions/dotnet-environment
       with:
         dotnet-versions: ${{ inputs.dotnetVersions }}
         src-folder: ${{ inputs.srcFolder }}
@@ -108,7 +108,7 @@ jobs:
         queries: security-extended
 
     - name: Build
-      uses: reactiveui/actions-common/.github/actions/dotnet-build@main
+      uses: $/.github/actions/dotnet-build
       with:
         configuration: ${{ inputs.configuration }}
         src-folder: ${{ inputs.srcFolder }}

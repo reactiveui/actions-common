@@ -23,11 +23,11 @@ jobs:
           name: ${{ inputs.artifactName }}
 
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
       - name: Push to GitHub Packages
-        uses: reactiveui/actions-common/.github/actions/github-packages-push@main
+        uses: $/.github/actions/github-packages-push
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -2,13 +2,5 @@
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
     "extends": [
         "local>reactiveui/.github:renovate"
-    ],
-    "packageRules": [
-        {
-            "description": "Workflows here call this repository's own actions at @main. A pin would point at an older commit of this repository, and each merged repin would start the next.",
-            "matchManagers": ["github-actions"],
-            "matchPackageNames": ["/^reactiveui/actions-common(/|$)/"],
-            "enabled": false
-        }
     ]
 }

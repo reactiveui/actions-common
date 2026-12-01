@@ -37,7 +37,8 @@ branching, loops or parsing runs C#. Do not write that logic in bash, PowerShell
 
 Each script lives in a `.cs` file next to the `action.yml` that runs it. A workflow never holds a script. When a
 workflow needs logic, put it in a composite action here and call it with
-`uses: reactiveui/actions-common/.github/actions/NAME@main`.
+`uses: $/.github/actions/NAME`. The `$/` prefix resolves to this repository at the commit that is running, so a
+caller that pins a workflow to a commit also gets the actions from that commit. Never add an `@ref` to a `$/` path.
 
 ### The Shape Every Script Follows
 

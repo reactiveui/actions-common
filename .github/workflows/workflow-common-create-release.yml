@@ -59,7 +59,7 @@ jobs:
           path: ./signed
 
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
@@ -78,7 +78,7 @@ jobs:
 
       # Also creates the tag, pinned by --target to the commit the release job built.
       - name: Create GitHub Release
-        uses: reactiveui/actions-common/.github/actions/github-release-create@main
+        uses: $/.github/actions/github-release-create
         env:
           GH_TOKEN: ${{ github.token }}
         with:

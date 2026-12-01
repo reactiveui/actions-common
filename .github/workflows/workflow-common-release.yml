@@ -144,7 +144,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
@@ -153,7 +153,7 @@ jobs:
           stamp-version: 'false'
 
       - name: Validate version inputs
-        uses: reactiveui/actions-common/.github/actions/release-inputs-validate@main
+        uses: $/.github/actions/release-inputs-validate
         with:
           bump: ${{ inputs.bump }}
           pre-release: ${{ inputs.preRelease }}
@@ -163,7 +163,7 @@ jobs:
       - name: Compute version and tag
         if: inputs.bump != '' && inputs.versionOverride == ''
         id: bump
-        uses: reactiveui/actions-common/.github/actions/compute-version-and-tag@main
+        uses: $/.github/actions/compute-version-and-tag
         with:
           bump: ${{ inputs.bump }}
           tag-prefix: ${{ inputs.minverTagPrefix }}
@@ -174,7 +174,7 @@ jobs:
       # Also resolves the built commit SHA (honours sourceRef through the checkout).
       - name: Resolve release tag
         id: tagname
-        uses: reactiveui/actions-common/.github/actions/release-tag-resolve@main
+        uses: $/.github/actions/release-tag-resolve
         with:
           bump-tag: ${{ steps.bump.outputs.tag }}
           bump-prerelease: ${{ steps.bump.outputs.prerelease }}
@@ -183,7 +183,7 @@ jobs:
 
       - name: Stamp version with MinVer
         id: minver
-        uses: reactiveui/actions-common/.github/actions/minver@main
+        uses: $/.github/actions/minver
         with:
           tag-prefix: ${{ inputs.minverTagPrefix }}
           minimum-major-minor: ${{ inputs.minverMinimumMajorMinor }}
@@ -193,7 +193,7 @@ jobs:
 
       - name: Build (dotnet)
         if: inputs.useUNO == false
-        uses: reactiveui/actions-common/.github/actions/dotnet-build@main
+        uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
@@ -202,7 +202,7 @@ jobs:
 
       - name: Build (UNO)
         if: inputs.useUNO == true
-        uses: reactiveui/actions-common/.github/actions/dotnet-build-uno@main
+        uses: $/.github/actions/dotnet-build-uno
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
@@ -219,7 +219,7 @@ jobs:
 
       - name: Build and pack (MSBuild)
         if: inputs.msbuildSolutionFile != ''
-        uses: reactiveui/actions-common/.github/actions/dotnet-build-uno@main
+        uses: $/.github/actions/dotnet-build-uno
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
@@ -247,7 +247,7 @@ jobs:
       CERTUM_CERT_FINGERPRINT: ${{ secrets.CERTUM_CERT_FINGERPRINT }}
     steps:
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
@@ -258,7 +258,7 @@ jobs:
           path: signed
 
       - name: Sign packages with Certum SimplySign (SafeSign)
-        uses: reactiveui/actions-common/.github/actions/certum-sign@main
+        uses: $/.github/actions/certum-sign
         with:
           packages-glob: 'signed/*.nupkg'
           timestamp-url: ${{ inputs.signingTimestampUrl }}

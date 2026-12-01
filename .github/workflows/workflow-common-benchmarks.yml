@@ -116,7 +116,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
@@ -125,14 +125,14 @@ jobs:
 
       - name: Build solution
         if: inputs.solutionFile != ''
-        uses: reactiveui/actions-common/.github/actions/dotnet-build@main
+        uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
 
       - name: Run benchmarks
-        uses: reactiveui/actions-common/.github/actions/benchmark-run@main
+        uses: $/.github/actions/benchmark-run
         with:
           projects: ${{ inputs.projects }}
           src-folder: ${{ inputs.srcFolder }}
@@ -144,11 +144,11 @@ jobs:
           raise-priority: ${{ inputs.raisePriority }}
 
       - name: Validate benchmark reports
-        uses: reactiveui/actions-common/.github/actions/benchmark-validate@main
+        uses: $/.github/actions/benchmark-validate
 
       - name: Publish results to run summary
         if: always()
-        uses: reactiveui/actions-common/.github/actions/benchmark-summary@main
+        uses: $/.github/actions/benchmark-summary
         with:
           filter: ${{ inputs.filter }}
           budget-kb: ${{ inputs.summaryBudgetKb }}

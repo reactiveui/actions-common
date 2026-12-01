@@ -90,7 +90,7 @@ runs:
     - name: Stamp version with MinVer
       id: minver
       if: inputs.stamp-version == 'true'
-      uses: reactiveui/actions-common/.github/actions/minver@main
+      uses: $/.github/actions/minver
       with:
         tag-prefix: ${{ inputs.minver-tag-prefix }}
         minimum-major-minor: ${{ inputs.minver-minimum-major-minor }}

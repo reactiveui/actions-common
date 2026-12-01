@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET Environment
-        uses: ./.github/actions/dotnet-environment
+        uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
@@ -37,7 +37,7 @@ jobs:
 
       - name: Validate scripts
         if: steps.changes.outputs.scripts == 'true'
-        uses: ./.github/actions/validate-scripts
+        uses: $/.github/actions/validate-scripts
 
   # The branch ruleset requires only this check. It waits for every other job and fails when any of them
   # failed or was cancelled, so skipped jobs and matrix legs count correctly and a new job needs no ruleset change.

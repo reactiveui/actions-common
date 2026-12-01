@@ -136,13 +136,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
       - name: Plan release order
         id: plan
-        uses: reactiveui/actions-common/.github/actions/release-train-plan@main
+        uses: $/.github/actions/release-train-plan
         env:
           APP_CLIENT_ID: ${{ secrets.RELEASE_TRAIN_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
@@ -296,7 +296,7 @@ jobs:
       results: ${{ steps.summary.outputs.results }}
     steps:
       - name: Setup .NET Environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
@@ -311,7 +311,7 @@ jobs:
 
       - name: Summarise the train
         id: summary
-        uses: reactiveui/actions-common/.github/actions/release-train-summary@main
+        uses: $/.github/actions/release-train-summary
         with:
           plan: ${{ needs.plan.outputs.plan }}
           results-folder: ${{ runner.temp }}/train-results

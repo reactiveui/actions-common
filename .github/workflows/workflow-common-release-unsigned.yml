@@ -57,7 +57,7 @@ jobs:
 
       - name: Setup .NET Environment
         id: environment
-        uses: reactiveui/actions-common/.github/actions/dotnet-environment@main
+        uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
@@ -66,7 +66,7 @@ jobs:
 
       - name: Build (dotnet)
         if: inputs.useUNO == false
-        uses: reactiveui/actions-common/.github/actions/dotnet-build@main
+        uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
@@ -75,7 +75,7 @@ jobs:
 
       - name: Build (UNO)
         if: inputs.useUNO == true
-        uses: reactiveui/actions-common/.github/actions/dotnet-build-uno@main
+        uses: $/.github/actions/dotnet-build-uno
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
