@@ -67,6 +67,7 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 | `workflow-common-create-release.yml` | Creates the GitHub release and its tag, with release notes and the packages attached. |
 | `workflow-common-publish-github-packages.yml` | Pushes packages to GitHub Packages. |
 | `workflow-common-sonarcloud.yml` | Runs SonarCloud analysis on pushes and on pull requests from the same repository. |
+| `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard on the default branch, publishes the result and uploads the SARIF report to code scanning. The caller grants `contents: read`, `id-token: write` and `security-events: write`. |
 | `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. |
 | `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows, Linux and macOS and runs it. |
 | `workflow-common-benchmarks.yml` | Runs [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet) projects and writes the results to the run summary. |
