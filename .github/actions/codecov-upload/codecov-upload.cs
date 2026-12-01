@@ -30,6 +30,12 @@ var reports = Directory.GetFiles(coverageFolder, "*.cobertura.xml", Program.Recu
 
 Array.Sort(reports, StringComparer.Ordinal);
 
+// A secret saved with a trailing newline is not a valid HTTP header value, so the CLI rejects it.
+if (GetEnvironmentVariable(Program.TokenVariable) is { } token)
+{
+    SetEnvironmentVariable(Program.TokenVariable, token.Trim());
+}
+
 List<string> arguments = ["upload-coverage"];
 
 foreach (var report in reports)
@@ -45,6 +51,9 @@ internal static partial class Program
 {
     /// <summary>The exit code for missing arguments.</summary>
     internal const int UsageError = 2;
+
+    /// <summary>The environment variable the Codecov CLI reads its upload token from.</summary>
+    internal const string TokenVariable = "CODECOV_TOKEN";
 
     /// <summary>The Unix mode of the CLI: rwxr-xr-x.</summary>
     private const UnixFileMode Executable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute

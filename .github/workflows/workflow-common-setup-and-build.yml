@@ -325,6 +325,7 @@ jobs:
           path: ./.collect
 
       - name: Merge per-OS coverage artifacts
+        if: hashFiles('.collect/**/*.cobertura.xml') != ''
         uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.mergedCoverageArtifactName }}
@@ -332,6 +333,14 @@ jobs:
           separate-directories: true
           retention-days: 30
           delete-merged: ${{ inputs.cleanupPerOsArtifacts }}
+
+      # A re-run of this job alone finds the per-OS artifacts already merged and deleted by the earlier attempt.
+      - name: Download coverage merged by an earlier attempt
+        if: hashFiles('.collect/**/*.cobertura.xml') == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.mergedCoverageArtifactName }}
+          path: ./.collect
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment
