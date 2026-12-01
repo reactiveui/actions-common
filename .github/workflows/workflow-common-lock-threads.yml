@@ -19,8 +19,9 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: read
+# Callers grant only issues and pull-requests, and a called workflow cannot ask for more than its caller grants.
+# The job never checks out the repository, so it needs no contents access.
+permissions: {}
 
 jobs:
   lock:
