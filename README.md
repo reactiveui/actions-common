@@ -68,7 +68,7 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 | `workflow-common-create-release.yml` | Creates the GitHub release and its tag, with release notes and the packages attached. |
 | `workflow-common-publish-github-packages.yml` | Pushes packages to GitHub Packages. |
 | `workflow-common-sonarcloud.yml` | Builds and tests on one selected runner, then submits one SonarCloud analysis. |
-| `workflow-common-snyk.yml` | Restores dependencies with the installed .NET SDK and scans them with the Snyk CLI. |
+| `workflow-common-snyk.yml` | Runs Snyk Open Source, Code, Secrets, IaC and Container scans where configured. |
 | `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard on the default branch, publishes the result and uploads the SARIF report to code scanning. The caller grants `contents: read`, `id-token: write` and `security-events: write`. |
 | `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. |
 | `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows, Linux and macOS and runs it. |
@@ -91,12 +91,22 @@ secrets:
   SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
 ```
 
-The scan installs .NET 11 and uses the build's workload setting. It scans detected manifests under the source folder.
+Snyk Open Source installs .NET 11 and uses the build's workload setting. It scans detected manifests under the source folder.
 To scan one project, set `SNYK_PROJECT_FILE` to its path relative to that folder. To scan a specific target,
-set `SNYK_TARGET_FRAMEWORK` to a value such as `net11.0`. Set `SNYK_API` only if your Snyk instance has a
-different API host. The scan skips fork pull requests.
+set `SNYK_TARGET_FRAMEWORK` to a value such as `net11.0`.
 
-Both scanners choose one runner by reading the checkout's project and build declarations. Apple targets use
+The repository scans run on Ubuntu as a separate job from Snyk Open Source. Use Actions variables to configure them:
+
+| Scan | When it runs |
+| --- | --- |
+| Snyk Code | Scans the repository by default. Set `SNYK_CODE_ENABLED` to `false` if Code is not enabled in your Snyk Organisation. |
+| Snyk Secrets | Set `SNYK_SECRETS_ENABLED` to `true` once Secrets is enabled in your Snyk Organisation. |
+| Snyk IaC | Runs when the checkout contains Terraform files. Set `SNYK_IAC_PATH` to scan a file or directory such as `infra` or `deploy/kubernetes` instead. |
+| Snyk Container | Builds and scans the image from a root `Dockerfile`. Set `SNYK_CONTAINER_DOCKERFILE` for a different Dockerfile or `SNYK_CONTAINER_CONTEXT` for a build context other than the repository root. |
+
+All Snyk scans skip fork pull requests. Set `SNYK_API` only if your Snyk instance has a different API host.
+
+Snyk Open Source and SonarCloud choose one runner by reading the checkout's project and build declarations. Apple targets use
 macOS, Windows targets use Windows, and other projects use Ubuntu. Set `SNYK_RUNS_ON` or the SonarCloud
 `runsOn` input to override that choice. SonarCloud runs the build, tests and upload on the same runner.
 
