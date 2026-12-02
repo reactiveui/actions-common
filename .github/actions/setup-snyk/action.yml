@@ -1,0 +1,10 @@
+name: Setup Snyk
+description: Verify and install the official stable Snyk CLI for this runner.
+
+runs:
+  using: composite
+  steps:
+    - name: Download and verify the Snyk executable
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/setup-snyk.cs"
