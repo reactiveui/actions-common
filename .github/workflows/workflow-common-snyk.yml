@@ -1,0 +1,115 @@
+name: Common Snyk dependency scan
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      srcFolder:
+        type: string
+        default: 'src'
+        description: 'Folder containing the .NET source and solution.'
+      solutionFile:
+        type: string
+        default: ''
+        description: 'Solution to restore, relative to srcFolder. Empty lets dotnet find the solution.'
+      dotnetVersions:
+        type: string
+        default: '11.0.x'
+        description: 'Newline-separated .NET SDK versions to install.'
+      installWorkloads:
+        type: boolean
+        default: false
+        description: 'Restore the workloads required by the solution.'
+      snykApi:
+        type: string
+        default: ''
+        description: 'Snyk API URL for regional instances. Empty uses api.snyk.io.'
+      projectFile:
+        type: string
+        default: ''
+        description: 'Project file relative to srcFolder. Empty scans all detected manifests in srcFolder.'
+      targetFramework:
+        type: string
+        default: ''
+        description: 'Framework to scan explicitly, for example net11.0. Empty scans supported frameworks.'
+      runsOn:
+        type: string
+        default: ''
+        description: 'Override the runner selected from the .NET target platforms.'
+    secrets:
+      SNYK_TOKEN:
+        required: false
+        description: 'Snyk token. Without it the scan is skipped.'
+      SNYK_ORG_ID:
+        required: false
+        description: 'ID of the Snyk Organisation. Without it the scan is skipped.'
+
+jobs:
+  changes:
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      runner: ${{ steps.changes.outputs.analysis-runner }}
+      configured: ${{ steps.changes.outcome == 'success' }}
+    env:
+      SNYK_CONFIGURED: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
+    steps:
+      - name: Report missing Snyk secrets
+        if: env.SNYK_CONFIGURED != 'true'
+        run: echo "::notice::Snyk needs both SNYK_TOKEN and SNYK_ORG_ID. Skipping the scan."
+
+      - name: Detect changes and target platforms
+        id: changes
+        if: env.SNYK_CONFIGURED == 'true'
+        uses: $/.github/actions/detect-changes
+        with:
+          detect-analysis-runner: ${{ inputs.runsOn == '' }}
+
+  snyk:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false' }}
+    runs-on: ${{ inputs.runsOn || needs.changes.outputs.runner || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET Environment
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: ${{ inputs.dotnetVersions }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          install-workloads: ${{ inputs.installWorkloads }}
+          stamp-version: 'false'
+
+      - name: Restore dependencies
+        shell: bash
+        working-directory: ${{ inputs.srcFolder }}
+        env:
+          RESTORE_TARGET: ${{ inputs.projectFile || inputs.solutionFile }}
+        run: |
+          dotnet --version
+          dotnet restore ${RESTORE_TARGET:+"$RESTORE_TARGET"}
+
+      - name: Install the Snyk CLI
+        uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
+
+      - name: Scan dependencies
+        shell: bash
+        working-directory: ${{ inputs.srcFolder }}
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+          SCAN_TARGET: ${{ inputs.projectFile != '' && format('--file={0}', inputs.projectFile) || '--all-projects' }}
+          SCAN_FRAMEWORK: ${{ inputs.targetFramework != '' && format('--dotnet-target-framework={0}', inputs.targetFramework) || '' }}
+        run: >-
+          snyk test "$SCAN_TARGET" --fail-fast --dotnet-runtime-resolution
+          ${SCAN_FRAMEWORK:+"$SCAN_FRAMEWORK"}
