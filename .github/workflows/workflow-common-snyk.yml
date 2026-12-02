@@ -98,6 +98,14 @@ jobs:
           dotnet --version
           dotnet restore ${RESTORE_TARGET:+"$RESTORE_TARGET"}
 
+      - name: Find the restored NuGet assets
+        id: assets
+        if: inputs.projectFile != ''
+        uses: $/.github/actions/resolve-nuget-assets
+        with:
+          project-file: ${{ inputs.projectFile }}
+          src-folder: ${{ inputs.srcFolder }}
+
       - name: Install the Snyk CLI
         uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
 
@@ -108,7 +116,7 @@ jobs:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
           SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
-          SCAN_TARGET: ${{ inputs.projectFile != '' && format('--file={0}', inputs.projectFile) || '--all-projects' }}
+          SCAN_TARGET: ${{ inputs.projectFile != '' && format('--file={0}', steps.assets.outputs.path) || '--all-projects' }}
           SCAN_FRAMEWORK: ${{ inputs.targetFramework != '' && format('--dotnet-target-framework={0}', inputs.targetFramework) || '' }}
         run: >-
           snyk test "$SCAN_TARGET" --fail-fast --dotnet-runtime-resolution

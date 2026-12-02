@@ -1,0 +1,27 @@
+name: Resolve NuGet assets
+description: Find the dependency assets produced by dotnet restore for a single project.
+
+inputs:
+  project-file:
+    description: Project file relative to the source folder.
+    required: true
+  src-folder:
+    description: Source folder relative to the workspace.
+    required: true
+
+outputs:
+  path:
+    description: Assets file path relative to the source folder.
+    value: ${{ steps.resolve.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Read the ProjectAssetsFile property
+      id: resolve
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        PROJECT_FILE: ${{ inputs.project-file }}
+        SRC_FOLDER: ${{ inputs.src-folder }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/resolve-nuget-assets.cs" -- "$PROJECT_FILE" "$SRC_FOLDER"
