@@ -19,6 +19,8 @@ const string Code = "code";
 
 const string Secrets = "secrets";
 
+const string Infrastructure = "iac";
+
 const string Container = "container";
 
 const string Image = "snyk-scan:ci";
@@ -34,7 +36,7 @@ var title = mode switch
     NuGet => "NuGet vulnerabilities and licenses",
     Code => "Source code",
     Secrets => "Hardcoded secrets",
-    "iac" => "Infrastructure as code",
+    Infrastructure => "Infrastructure as code",
     Container => "Container image",
     _ => throw new ArgumentException("Unknown Snyk scan mode.", nameof(mode)),
 };
@@ -58,6 +60,10 @@ var workingDirectory = Path.GetFullPath(directory, workspace);
 var reportReference = GetEnvironmentVariable("SNYK_REPORT_REF") ?? string.Empty;
 
 var repository = GetEnvironmentVariable("GITHUB_REPOSITORY") ?? string.Empty;
+
+var server = GetEnvironmentVariable("GITHUB_SERVER_URL") ?? "https://github.com";
+
+var remoteRepository = $"--remote-repo-url={server}/{repository}";
 
 var publish = reportReference.Length > 0;
 
@@ -93,7 +99,20 @@ if (mode is NuGet && option.Length > 0)
 if (publish && !monitor)
 {
     scanArguments.AddRange(["--report", $"--target-reference={reportReference}"]);
-    scanArguments.Add(mode is Code ? $"--project-name={repository}" : $"--target-name={repository}");
+    if (mode is Code or Infrastructure)
+    {
+        // Use the same target key as NuGet. A target name can override the URL.
+        scanArguments.Add(remoteRepository);
+    }
+
+    if (mode is Code)
+    {
+        scanArguments.Add($"--project-name={repository}");
+    }
+    else if (mode is Secrets)
+    {
+        scanArguments.Add($"--target-name={repository}");
+    }
 }
 
 scanArguments.Add($"--sarif-file-output={reportPath}");
@@ -133,6 +152,10 @@ try
             if (mode is Container)
             {
                 scanArguments.Add($"--project-name={repository}");
+            }
+            else
+            {
+                scanArguments.Add(remoteRepository);
             }
 
             var result = await Process.RunAsync(Program.Command("snyk", workingDirectory, scanArguments), cancellationToken);
