@@ -46,6 +46,10 @@ on:
         type: boolean
         default: false
         description: 'Scan the container on the caller’s existing Ubuntu build runner.'
+      commentResults:
+        type: boolean
+        default: false
+        description: 'Save scan results for the pull request comment workflow.'
     secrets:
       SNYK_TOKEN:
         required: false
@@ -84,6 +88,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ${{ inputs.runsOn || needs.changes.outputs.runner || 'ubuntu-latest' }}
     continue-on-error: true
+    env:
+      SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
     steps:
       - name: Checkout
         id: checkout
@@ -178,3 +184,13 @@ jobs:
           target: ${{ format('./{0}', vars.SNYK_CONTAINER_CONTEXT || '.') }}
           option: ${{ format('./{0}', vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile') }}
           skip-reason: ${{ (vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '' && 'No Dockerfile.') || (inputs.containerOnBuildRunner && 'See the existing Ubuntu build job for this scan.') || (runner.os != 'Linux' && 'Building the image requires a Linux runner.') || '' }}
+
+      - name: Save results for the pull request comment
+        if: ${{ !cancelled() && env.SNYK_PR_COMMENT == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: snyk-pr-report-scans
+          path: ${{ runner.temp }}/snyk-pr-report/*.md
+          if-no-files-found: ignore
+          overwrite: true
