@@ -135,8 +135,8 @@ on:
 
       runsOn:
         type: string
-        default: 'windows-latest'
-        description: 'Runner the SonarCloud scan executes on. Defaults to windows-latest so Windows/Apple-targeting projects can build and analyse their platform-specific code; override (e.g. "ubuntu-latest") for Linux-only projects.'
+        default: ''
+        description: 'Override the runner selected from the .NET target platforms.'
 
     secrets:
       SONAR_TOKEN:
@@ -145,24 +145,25 @@ on:
 
 jobs:
   changes:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      runner: ${{ steps.changes.outputs.analysis-runner }}
     steps:
-      - name: Detect changed areas
+      - name: Detect changes and target platforms
         id: changes
         uses: $/.github/actions/detect-changes
+        with:
+          detect-analysis-runner: ${{ inputs.runsOn == '' && !inputs.installWindowsAppRuntime }}
 
   sonarcloud:
     needs: changes
     # Fork PRs get no SONAR_TOKEN, so they are skipped (a skipped job reports success). A change under .github
     # alone is skipped too.
     if: >-
-      !cancelled() && needs.changes.outputs.code != 'false' &&
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ inputs.runsOn }}
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'false'
+    runs-on: ${{ inputs.runsOn || (inputs.installWindowsAppRuntime && 'windows-latest') || needs.changes.outputs.runner || 'ubuntu-latest' }}
     env:
       DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
       # Composite actions cannot declare secret inputs, so the sonarcloud action reads this from env.
@@ -212,7 +213,7 @@ jobs:
       # WinUI test hosts need the Windows App SDK runtime, an MSIX framework package neither workloads nor the image
       # provide. Without it they run no tests and add no coverage.
       - name: Install Windows App Runtime
-        if: inputs.installWindowsAppRuntime == true
+        if: inputs.installWindowsAppRuntime && runner.os == 'Windows'
         uses: $/.github/actions/windows-app-runtime
         with:
           version: ${{ inputs.windowsAppRuntimeVersion }}

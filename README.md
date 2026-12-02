@@ -9,6 +9,7 @@ shared pieces that do that work. Each repository calls them instead of keeping i
 - [Calling a workflow](#calling-a-workflow)
 - [Every repository uses `@main`](#every-repository-uses-main)
 - [Reusable workflows](#reusable-workflows)
+- [Snyk and SonarCloud scans](#snyk-and-sonarcloud-scans)
 - [Composite actions](#composite-actions)
 - [Steps are written in C#](#steps-are-written-in-c)
 - [How a version is chosen](#how-a-version-is-chosen)
@@ -61,21 +62,43 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 
 | Workflow | What it does |
 |---|---|
-| `workflow-common-setup-and-build.yml` | Builds and tests on Windows, Linux and macOS, then uploads coverage to Codecov. |
+| `workflow-common-setup-and-build.yml` | Builds and tests on Windows and Linux, then uploads coverage to Codecov. Adds macOS when changed projects use Apple targets or packages. |
 | `workflow-common-release.yml` | Chooses the release version, builds and packs, then signs the packages with SafeSign. |
 | `workflow-common-release-unsigned.yml` | Builds and packs without signing. |
 | `workflow-common-create-release.yml` | Creates the GitHub release and its tag, with release notes and the packages attached. |
 | `workflow-common-publish-github-packages.yml` | Pushes packages to GitHub Packages. |
-| `workflow-common-sonarcloud.yml` | Runs SonarCloud analysis on pushes and on pull requests from the same repository. |
+| `workflow-common-sonarcloud.yml` | Builds and tests on one selected runner, then submits one SonarCloud analysis. |
+| `workflow-common-snyk.yml` | Restores dependencies with the installed .NET SDK and scans them with the Snyk CLI. |
 | `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard on the default branch, publishes the result and uploads the SARIF report to code scanning. The caller grants `contents: read`, `id-token: write` and `security-events: write`. |
 | `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. |
 | `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows, Linux and macOS and runs it. |
 | `workflow-common-benchmarks.yml` | Runs [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet) projects and writes the results to the run summary. |
 | `workflow-common-benchmarks-ab.yml` | Benchmarks two commits on one runner and marks each benchmark faster, slower or unresolved. |
 
-The build, SonarCloud, CodeQL and AOT workflows skip work a change cannot affect. A push or pull request that only
-changes `.github` skips the build, tests, SonarCloud and the C# and JavaScript analysis. CodeQL analyses GitHub
+The build, Snyk, SonarCloud, CodeQL and AOT workflows skip work a change cannot affect. A push or pull request that only
+changes `.github` skips the build, tests, Snyk, SonarCloud and the C# and JavaScript analysis. CodeQL analyses GitHub
 Actions only when something under `.github` changed. Skipped jobs still pass required checks.
+
+## Snyk and SonarCloud scans
+
+The shared build workflow runs Snyk when the caller passes both `SNYK_TOKEN` and `SNYK_ORG_ID` as secrets.
+Pass them in the existing build job. You do not need an Actions variable for the Organisation ID or another workflow.
+
+```yaml
+secrets:
+  CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+  SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+  SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
+```
+
+The scan installs .NET 11 and uses the build's workload setting. It scans detected manifests under the source folder.
+To scan one project, set `SNYK_PROJECT_FILE` to its path relative to that folder. To scan a specific target,
+set `SNYK_TARGET_FRAMEWORK` to a value such as `net11.0`. Set `SNYK_API` only if your Snyk instance has a
+different API host. The scan skips fork pull requests.
+
+Both scanners choose one runner by reading the checkout's project and build declarations. Apple targets use
+macOS, Windows targets use Windows, and other projects use Ubuntu. Set `SNYK_RUNS_ON` or the SonarCloud
+`runsOn` input to override that choice. SonarCloud runs the build, tests and upload on the same runner.
 
 ## Composite actions
 
@@ -90,7 +113,7 @@ Actions only when something under `.github` changed. Skipped jobs still pass req
 | `sonarcloud` | Starts a SonarCloud scan before the build and finishes it after the tests. |
 | `certum-sign` | Signs `.nupkg` files with the SafeSign tool and verifies them. |
 | `dotnet-benchmarks` | Checks out a commit and runs benchmark projects for the A/B workflow. |
-| `detect-changes` | Reports whether a push or pull request changes files under `.github`, files outside it, or both. |
+| `detect-changes` | Reports changes to workflows and code. It can also detect Apple changes or choose a runner for a full scan. |
 | `validate-scripts` | Compiles every action script with its shared sources and treats compiler and analyzer warnings as errors. |
 
 ## Steps are written in C#

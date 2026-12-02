@@ -1,5 +1,13 @@
 name: Detect Changes
-description: Report whether a push or pull request changes files under .github, outside it, or both; other events report both.
+description: Report changes to workflows, code and projects that use Apple targets.
+
+inputs:
+  detect-macos:
+    description: Check whether the changes need a macOS runner.
+    default: 'false'
+  detect-analysis-runner:
+    description: Choose a runner for analysis of the entire checkout, not only the changed projects.
+    default: 'false'
 
 outputs:
   code:
@@ -8,6 +16,12 @@ outputs:
   workflows:
     description: "'true' when a file under .github changed."
     value: ${{ steps.detect.outputs.workflows }}
+  macos:
+    description: "'true' when affected projects use Apple targets or packages."
+    value: ${{ steps.detect.outputs.macos }}
+  analysis-runner:
+    description: The runner suited to the platforms declared in the checkout.
+    value: ${{ steps.detect.outputs.analysis-runner }}
 
 runs:
   using: composite
@@ -28,5 +42,7 @@ runs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         BEFORE: ${{ github.event.before }}
+        DETECT_MACOS: ${{ inputs.detect-macos }}
+        DETECT_ANALYSIS_RUNNER: ${{ inputs.detect-analysis-runner }}
       working-directory: ${{ runner.temp }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/detect-changes.cs" -- "$EVENT_NAME" "$BEFORE"
+      run: dotnet run --file "$GITHUB_ACTION_PATH/detect-changes.cs" -- "$EVENT_NAME" "$BEFORE" "$DETECT_MACOS" "$DETECT_ANALYSIS_RUNNER"
