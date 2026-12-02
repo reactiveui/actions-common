@@ -137,7 +137,7 @@ on:
         description: 'Token for uploading coverage reports to Codecov'
       SNYK_TOKEN:
         required: false
-        description: 'Token for Snyk dependency scans.'
+        description: 'Token for Snyk scans and reports.'
       SNYK_ORG_ID:
         required: false
         description: 'ID of the Snyk Organisation that owns the scan.'
@@ -150,14 +150,17 @@ jobs:
       macos: ${{ steps.changes.outputs.macos }}
       # Job conditions cannot read secrets. Pass only whether both are present.
       snyk-configured: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
+      snyk-runner: ${{ vars.SNYK_RUNS_ON || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest' || steps.changes.outputs.analysis-runner) || 'ubuntu-latest' }}
     steps:
       - name: Detect changed areas
         id: changes
         uses: $/.github/actions/detect-changes
         with:
           detect-macos: 'true'
+          detect-analysis-runner: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' && vars.SNYK_RUNS_ON == '' && !inputs.useUNO && !inputs.installWindowsAppRuntime }}
 
   snyk:
+    name: Snyk
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'false' && needs.changes.outputs.snyk-configured == 'true' }}
     uses: ./.github/workflows/workflow-common-snyk.yml
@@ -168,7 +171,8 @@ jobs:
       snykApi: ${{ vars.SNYK_API }}
       projectFile: ${{ vars.SNYK_PROJECT_FILE }}
       targetFramework: ${{ vars.SNYK_TARGET_FRAMEWORK }}
-      runsOn: ${{ vars.SNYK_RUNS_ON || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest' || '') }}
+      runsOn: ${{ needs.changes.outputs.snyk-runner }}
+      containerOnBuildRunner: ${{ !startsWith(needs.changes.outputs.snyk-runner, 'ubuntu-') }}
     secrets:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
       SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
@@ -288,6 +292,31 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+
+      - name: Install Snyk for the container scan
+        id: container-snyk
+        if: >-
+          ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.environment.outcome == 'success' &&
+          !startsWith(needs.changes.outputs.snyk-runner, 'ubuntu-') && needs.changes.outputs.snyk-configured == 'true' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+          (vars.SNYK_CONTAINER_DOCKERFILE != '' || hashFiles('Dockerfile') != '') }}
+        continue-on-error: true
+        uses: $/.github/actions/setup-snyk
+
+      - name: Scan the container image (Snyk Container)
+        if: ${{ !cancelled() && steps.container-snyk.outcome == 'success' }}
+        continue-on-error: true
+        uses: $/.github/actions/scan-snyk
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ vars.SNYK_API || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+        with:
+          mode: container
+          target: ${{ format('./{0}', vars.SNYK_CONTAINER_CONTEXT || '.') }}
+          option: ${{ format('./{0}', vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile') }}
 
   # Projects that only MSBuild can build, such as Uno.Sdk projects, build and test here so the rest keep the dotnet flow.
   build-msbuild:

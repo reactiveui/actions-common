@@ -1,0 +1,278 @@
+#!/usr/bin/env dotnet run
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using static System.Environment;
+
+const int UsageError = 2;
+
+const int ScanTimeoutMinutes = 45;
+
+const string NuGet = "nuget";
+
+const string Code = "code";
+
+const string Secrets = "secrets";
+
+const string Container = "container";
+
+const string Image = "snyk-scan:ci";
+
+if (args is not [var mode, var target, var option, var directory, var skipReason])
+{
+    Console.WriteLine("::error::Expected the scan mode, target, option, directory and skip reason.");
+    return UsageError;
+}
+
+var title = mode switch
+{
+    NuGet => "NuGet vulnerabilities and licenses",
+    Code => "Source code",
+    Secrets => "Hardcoded secrets",
+    "iac" => "Infrastructure as code",
+    Container => "Container image",
+    _ => throw new ArgumentException("Unknown Snyk scan mode.", nameof(mode)),
+};
+
+using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(ScanTimeoutMinutes));
+
+var cancellationToken = timeout.Token;
+
+var showDetails = mode is not Secrets;
+
+if (skipReason.Length > 0)
+{
+    await Program.WriteSummaryAsync(title, $"Skipped: {skipReason}", null, showDetails, false, cancellationToken);
+    return 0;
+}
+
+var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
+
+var workingDirectory = Path.GetFullPath(directory, workspace);
+
+var reportReference = GetEnvironmentVariable("SNYK_REPORT_REF") ?? string.Empty;
+
+var repository = GetEnvironmentVariable("GITHUB_REPOSITORY") ?? string.Empty;
+
+var publish = reportReference.Length > 0;
+
+var monitor = mode is NuGet or Container;
+
+var reportPath = Path.Combine(Path.GetTempPath(), $"snyk-{Guid.NewGuid():N}.sarif");
+
+if (mode is Container)
+{
+    var build = Program.Command("docker", workingDirectory, ["build", "--file", option, "--tag", Image, target]);
+    _ = build.Environment.Remove("SNYK_TOKEN");
+    _ = build.Environment.Remove("SNYK_CFG_ORG");
+    var result = await Process.RunAsync(build, cancellationToken);
+    if (result.ExitCode is not 0)
+    {
+        await Program.WriteSummaryAsync(title, $"Image build failed (exit {result.ExitCode}).", null, showDetails, true, cancellationToken);
+        return 0;
+    }
+}
+
+List<string> scanArguments = mode switch
+{
+    NuGet => ["test", target, "--fail-fast", "--dotnet-runtime-resolution"],
+    Container => [Container, "test", Image, $"--file={option}"],
+    _ => [mode, "test", target],
+};
+
+if (mode is NuGet && option.Length > 0)
+{
+    scanArguments.Add($"--dotnet-target-framework={option}");
+}
+
+if (publish && !monitor)
+{
+    scanArguments.AddRange(["--report", $"--target-reference={reportReference}"]);
+    scanArguments.Add(mode is Code ? $"--project-name={repository}" : $"--target-name={repository}");
+}
+
+scanArguments.Add($"--sarif-file-output={reportPath}");
+
+try
+{
+    var command = Program.Command("snyk", workingDirectory, scanArguments);
+    int exitCode;
+    if (!showDetails)
+    {
+        // Only the finding count goes to GitHub, never credential text or source snippets.
+        command.RedirectStandardOutput = true;
+        command.RedirectStandardError = true;
+        exitCode = (await Process.RunAndCaptureTextAsync(command, cancellationToken)).ExitStatus.ExitCode;
+    }
+    else
+    {
+        exitCode = (await Process.RunAsync(command, cancellationToken)).ExitCode;
+    }
+
+    var status = exitCode switch
+    {
+        0 => "Completed. No findings.",
+        1 => "Completed with findings.",
+        _ => $"Scan or report failed (exit {exitCode}). See the job log.",
+    };
+
+    var warning = exitCode is not 0;
+    if (publish && exitCode is 0 or 1)
+    {
+        var uploaded = true;
+        if (monitor)
+        {
+            scanArguments.RemoveAt(scanArguments.Count - 1);
+            scanArguments[mode is NuGet ? 0 : 1] = "monitor";
+            scanArguments.Add($"--target-reference={reportReference}");
+            if (mode is Container)
+            {
+                scanArguments.Add($"--project-name={repository}");
+            }
+
+            var result = await Process.RunAsync(Program.Command("snyk", workingDirectory, scanArguments), cancellationToken);
+            uploaded = result.ExitCode is 0;
+        }
+
+        status += uploaded ? " Published to Snyk." : " Snyk publication failed. See the job log.";
+        warning |= !uploaded;
+    }
+
+    await Program.WriteSummaryAsync(title, status, reportPath, showDetails, warning, cancellationToken);
+}
+finally
+{
+    File.Delete(reportPath);
+}
+
+return 0;
+
+/// <summary>Runs scan tools and renders their results as GitHub job output.</summary>
+internal static partial class Program
+{
+    /// <summary>Limits the length of the findings table in the job summary.</summary>
+    private const int MaxFindings = 15;
+
+    /// <summary>Builds a process command without shell argument parsing.</summary>
+    /// <param name="fileName">The tool executable.</param>
+    /// <param name="workingDirectory">The checkout or project directory.</param>
+    /// <param name="arguments">The separate command arguments.</param>
+    /// <returns>The command to start.</returns>
+    internal static ProcessStartInfo Command(string fileName, string workingDirectory, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(fileName) { WorkingDirectory = workingDirectory };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return start;
+    }
+
+    /// <summary>Writes a status annotation and a bounded SARIF summary for one scan.</summary>
+    /// <param name="title">The display name of the scan.</param>
+    /// <param name="status">What happened to the scan and publication.</param>
+    /// <param name="reportPath">The SARIF file, when requested.</param>
+    /// <param name="showDetails">Whether to include details beyond the finding count.</param>
+    /// <param name="warning">Whether the outcome needs attention.</param>
+    /// <param name="cancellationToken">Cancels report parsing and writing.</param>
+    /// <returns>A task that completes when GitHub output is written.</returns>
+    internal static async Task WriteSummaryAsync(string title, string status, string? reportPath, bool showDetails, bool warning, CancellationToken cancellationToken)
+    {
+        Console.WriteLine($"::{(warning ? "warning" : "notice")} title=Snyk {title}::{status}");
+        var summaryPath = GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
+        if (string.IsNullOrEmpty(summaryPath))
+        {
+            return;
+        }
+
+        var summary = new StringBuilder().AppendLine($"### Snyk: {title}").AppendLine().AppendLine(status).AppendLine();
+        if (reportPath is not null && File.Exists(reportPath))
+        {
+            try
+            {
+                await using var stream = File.OpenRead(reportPath);
+                using var report = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+                AppendFindings(summary, report.RootElement, showDetails);
+            }
+            catch (JsonException)
+            {
+                Console.WriteLine("::warning title=Snyk summary::Could not read the SARIF findings.");
+                _ = summary.AppendLine("The SARIF findings could not be read. See the job log.");
+            }
+        }
+
+        await File.AppendAllTextAsync(summaryPath, summary.AppendLine().ToString(), cancellationToken);
+    }
+
+    /// <summary>Counts findings and adds a table without source text.</summary>
+    /// <param name="summary">The summary to append to.</param>
+    /// <param name="report">The parsed SARIF document.</param>
+    /// <param name="includeRules">Whether to include rule identifiers.</param>
+    private static void AppendFindings(StringBuilder summary, JsonElement report, bool includeRules)
+    {
+        var count = 0;
+        var rows = new StringBuilder();
+        foreach (var run in ReadArray(report, "runs"))
+        {
+            foreach (var finding in ReadArray(run, "results"))
+            {
+                count++;
+                if (!includeRules || count > MaxFindings)
+                {
+                    continue;
+                }
+
+                var locations = ReadArray(finding, "locations");
+                var location = locations.MoveNext() ? ReadProperty(locations.Current, "physicalLocation") : default;
+                var path = ReadCell(ReadProperty(location, "artifactLocation"), "uri");
+                _ = rows.AppendLine($"| {ReadCell(finding, "level")} | {ReadCell(finding, "ruleId")} | {path} |");
+            }
+        }
+
+        _ = summary.AppendLine($"**Findings:** {count}");
+        if (rows.Length > 0)
+        {
+            _ = summary.AppendLine().AppendLine("| Level | Rule | Location |").AppendLine("| --- | --- | --- |").Append(rows);
+        }
+
+        if (includeRules && count > MaxFindings)
+        {
+            _ = summary.AppendLine().AppendLine($"Showing the first {MaxFindings}. See the job log for all findings.");
+        }
+    }
+
+    /// <summary>Reads a JSON property that may be absent.</summary>
+    /// <param name="element">The possible parent object.</param>
+    /// <param name="property">The property name.</param>
+    /// <returns>The property value or an undefined element.</returns>
+    private static JsonElement ReadProperty(JsonElement element, string property) =>
+        element.ValueKind is JsonValueKind.Object && element.TryGetProperty(property, out var value) ? value : default;
+
+    /// <summary>Reads an optional SARIF array.</summary>
+    /// <param name="element">The possible parent object.</param>
+    /// <param name="property">The array property name.</param>
+    /// <returns>The array elements, or an empty sequence.</returns>
+    private static JsonElement.ArrayEnumerator ReadArray(JsonElement element, string property)
+    {
+        var value = ReadProperty(element, property);
+        return value.ValueKind is JsonValueKind.Array ? value.EnumerateArray() : default;
+    }
+
+    /// <summary>Escapes a report value for a GitHub Markdown table cell.</summary>
+    /// <param name="finding">The SARIF finding.</param>
+    /// <param name="property">The string property to render.</param>
+    /// <returns>The escaped cell or an empty cell.</returns>
+    private static string ReadCell(JsonElement finding, string property)
+    {
+        var value = ReadProperty(finding, property);
+        return value.ValueKind is JsonValueKind.String && value.GetString() is { } text
+            ? WebUtility.HtmlEncode(text).Replace("|", "&#124;", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ')
+            : string.Empty;
+    }
+}
