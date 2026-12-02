@@ -1,0 +1,34 @@
+name: Scan and report to Snyk
+description: Run an advisory Snyk scan and write its GitHub job summary.
+
+inputs:
+  mode:
+    description: 'One of nuget, code, secrets, iac or container.'
+    required: true
+  target:
+    description: 'NuGet scan argument, IaC path, or Docker build context.'
+    default: '.'
+  option:
+    description: 'NuGet framework override or Dockerfile path.'
+    default: ''
+  directory:
+    description: 'Scan working directory relative to the checkout.'
+    default: '.'
+  skip-reason:
+    description: 'Explain why this scan is not applicable or could not start.'
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Run Snyk and write the GitHub summary
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        SCAN_MODE: ${{ inputs.mode }}
+        SCAN_TARGET: ${{ inputs.target }}
+        SCAN_OPTION: ${{ inputs.option }}
+        SCAN_DIRECTORY: ${{ inputs.directory }}
+        SCAN_SKIP_REASON: ${{ inputs.skip-reason }}
+        MSYS2_ARG_CONV_EXCL: '--file='
+      run: dotnet run --file "$GITHUB_ACTION_PATH/scan-snyk.cs" -- "$SCAN_MODE" "$SCAN_TARGET" "$SCAN_OPTION" "$SCAN_DIRECTORY" "$SCAN_SKIP_REASON"

@@ -95,14 +95,17 @@ Snyk Open Source installs .NET 11 and uses the build's workload setting. It scan
 To scan one project, set `SNYK_PROJECT_FILE` to its path relative to that folder. To scan a specific target,
 set `SNYK_TARGET_FRAMEWORK` to a value such as `net11.0`.
 
-The repository scans run on Ubuntu as a separate job from Snyk Open Source. Use Actions variables to configure them:
+The Snyk job scans the repository and writes a summary in GitHub Actions. Findings and scan errors are advisory.
+Same-repository pull requests publish to Snyk under a reference such as `pr-474`. Default-branch runs publish under
+the branch name. The token needs permission to create or update Snyk Projects. Code and Secrets reporting also needs
+**View Project Ignores**. Use Actions variables to configure the scans:
 
 | Scan | When it runs |
 | --- | --- |
 | Snyk Code | Scans the repository by default. Set `SNYK_CODE_ENABLED` to `false` if Code is not enabled in your Snyk Organisation. |
 | Snyk Secrets | Set `SNYK_SECRETS_ENABLED` to `true` once Secrets is enabled in your Snyk Organisation. |
 | Snyk IaC | Runs when the checkout contains Terraform files. Set `SNYK_IAC_PATH` to scan a file or directory such as `infra` or `deploy/kubernetes` instead. |
-| Snyk Container | Builds and scans the image from a root `Dockerfile`. Set `SNYK_CONTAINER_DOCKERFILE` for a different Dockerfile or `SNYK_CONTAINER_CONTEXT` for a build context other than the repository root. |
+| Snyk Container | Builds and scans the image from a root `Dockerfile`. Set `SNYK_CONTAINER_DOCKERFILE` for a different Dockerfile or `SNYK_CONTAINER_CONTEXT` for a build context other than the repository root. If Snyk runs on Windows or macOS, the shared build runs the container scan in its existing Ubuntu job. |
 
 All Snyk scans skip fork pull requests. Set `SNYK_API` only if your Snyk instance has a different API host.
 
