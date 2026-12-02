@@ -1,0 +1,42 @@
+name: Common Snyk pull request comment
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Update Snyk comment
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: snyk-pr-comment-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Download scan summaries
+        id: reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: snyk-pr-report-*
+          path: ${{ runner.temp }}/snyk-pr-comments
+
+      - name: Setup .NET Environment
+        id: environment
+        if: steps.reports.outcome == 'success'
+        continue-on-error: true
+        uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+
+      - name: Post or edit the Snyk summary
+        if: steps.environment.outcome == 'success'
+        continue-on-error: true
+        uses: $/.github/actions/snyk-pr-comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

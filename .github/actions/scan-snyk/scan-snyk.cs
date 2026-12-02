@@ -47,9 +47,13 @@ var cancellationToken = timeout.Token;
 
 var showDetails = mode is not Secrets;
 
+var commentPath = GetEnvironmentVariable("SNYK_PR_COMMENT") is "true" && GetEnvironmentVariable("RUNNER_TEMP") is { Length: > 0 } runnerTemp
+    ? Path.Combine(runnerTemp, "snyk-pr-report", $"{mode}.md")
+    : null;
+
 if (skipReason.Length > 0)
 {
-    await Program.WriteSummaryAsync(title, $"Skipped: {skipReason}", null, showDetails, false, cancellationToken);
+    await Program.WriteSummaryAsync(title, $"Skipped: {skipReason}", null, showDetails, false, ("⚪ Skipped", commentPath), cancellationToken);
     return 0;
 }
 
@@ -79,7 +83,7 @@ if (mode is Container)
     var result = await Process.RunAsync(build, cancellationToken);
     if (result.ExitCode is not 0)
     {
-        await Program.WriteSummaryAsync(title, $"Image build failed (exit {result.ExitCode}).", null, showDetails, true, cancellationToken);
+        await Program.WriteSummaryAsync(title, $"Image build failed (exit {result.ExitCode}).", null, showDetails, true, ("🟠 Scan failed", commentPath), cancellationToken);
         return 0;
     }
 }
@@ -140,6 +144,13 @@ try
         _ => $"Scan or report failed (exit {exitCode}). See the job log.",
     };
 
+    var badge = exitCode switch
+    {
+        0 => "🟢 No findings",
+        1 => "🔴 Findings",
+        _ => "🟠 Scan failed",
+    };
+
     var warning = exitCode is not 0;
     if (publish && exitCode is 0 or 1)
     {
@@ -166,7 +177,7 @@ try
         warning |= !uploaded;
     }
 
-    await Program.WriteSummaryAsync(title, status, reportPath, showDetails, warning, cancellationToken);
+    await Program.WriteSummaryAsync(title, status, reportPath, showDetails, warning, (badge, commentPath), cancellationToken);
 }
 finally
 {
@@ -180,6 +191,12 @@ internal static partial class Program
 {
     /// <summary>Limits the length of the findings table in the job summary.</summary>
     private const int MaxFindings = 15;
+
+    /// <summary>Leaves room for every scan in one GitHub comment.</summary>
+    private const int MaxTableLength = 9_000;
+
+    /// <summary>Limits the displayed length of rule IDs, levels and locations.</summary>
+    private const int MaxCellLength = 240;
 
     /// <summary>Builds a process command without shell argument parsing.</summary>
     /// <param name="fileName">The tool executable.</param>
@@ -203,18 +220,26 @@ internal static partial class Program
     /// <param name="reportPath">The SARIF file, when requested.</param>
     /// <param name="showDetails">Whether to include details beyond the finding count.</param>
     /// <param name="warning">Whether the outcome needs attention.</param>
+    /// <param name="comment">The badge and optional destination for the pull-request section.</param>
     /// <param name="cancellationToken">Cancels report parsing and writing.</param>
     /// <returns>A task that completes when GitHub output is written.</returns>
-    internal static async Task WriteSummaryAsync(string title, string status, string? reportPath, bool showDetails, bool warning, CancellationToken cancellationToken)
+    internal static async Task WriteSummaryAsync(
+        string title,
+        string status,
+        string? reportPath,
+        bool showDetails,
+        bool warning,
+        (string Badge, string? Path) comment,
+        CancellationToken cancellationToken)
     {
         Console.WriteLine($"::{(warning ? "warning" : "notice")} title=Snyk {title}::{status}");
         var summaryPath = GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
-        if (string.IsNullOrEmpty(summaryPath))
+        if (string.IsNullOrEmpty(summaryPath) && comment.Path is null)
         {
             return;
         }
 
-        var summary = new StringBuilder().AppendLine($"### Snyk: {title}").AppendLine().AppendLine(status).AppendLine();
+        var summary = new StringBuilder().AppendLine(status).AppendLine();
         if (reportPath is not null && File.Exists(reportPath))
         {
             try
@@ -229,8 +254,24 @@ internal static partial class Program
                 _ = summary.AppendLine("The SARIF findings could not be read. See the job log.");
             }
         }
+        else if (comment.Badge is "🔴 Findings")
+        {
+            _ = summary.AppendLine("The scanner did not produce a findings file. See the job log.");
+        }
 
-        await File.AppendAllTextAsync(summaryPath, summary.AppendLine().ToString(), cancellationToken);
+        var body = summary.AppendLine().ToString();
+        if (summaryPath is { Length: > 0 })
+        {
+            await File.AppendAllTextAsync(summaryPath, $"### Snyk: {title}\n\n{body}", cancellationToken);
+        }
+
+        if (comment.Path is not { } path)
+        {
+            return;
+        }
+
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, $"<details>\n<summary>{comment.Badge} · {title}</summary>\n\n{body}</details>\n", cancellationToken);
     }
 
     /// <summary>Counts findings and adds a table without source text.</summary>
@@ -240,6 +281,7 @@ internal static partial class Program
     private static void AppendFindings(StringBuilder summary, JsonElement report, bool includeRules)
     {
         var count = 0;
+        var shown = 0;
         var rows = new StringBuilder();
         foreach (var run in ReadArray(report, "runs"))
         {
@@ -251,10 +293,14 @@ internal static partial class Program
                     continue;
                 }
 
-                var locations = ReadArray(finding, "locations");
-                var location = locations.MoveNext() ? ReadProperty(locations.Current, "physicalLocation") : default;
-                var path = ReadCell(ReadProperty(location, "artifactLocation"), "uri");
-                _ = rows.AppendLine($"| {ReadCell(finding, "level")} | {ReadCell(finding, "ruleId")} | {path} |");
+                var row = $"| {ReadCell(finding, "level")} | {ReadCell(finding, "ruleId")} | {ReadLocation(finding)} |";
+                if (rows.Length + row.Length > MaxTableLength)
+                {
+                    continue;
+                }
+
+                _ = rows.AppendLine(row);
+                shown++;
             }
         }
 
@@ -264,10 +310,22 @@ internal static partial class Program
             _ = summary.AppendLine().AppendLine("| Level | Rule | Location |").AppendLine("| --- | --- | --- |").Append(rows);
         }
 
-        if (includeRules && count > MaxFindings)
+        if (includeRules && count > shown)
         {
-            _ = summary.AppendLine().AppendLine($"Showing the first {MaxFindings}. See the job log for all findings.");
+            _ = summary.AppendLine().AppendLine($"Showing {shown} of {count}. See the job log for all findings.");
         }
+    }
+
+    /// <summary>Reads the first reported source location, with a line number when available.</summary>
+    /// <param name="finding">The SARIF finding.</param>
+    /// <returns>The escaped location or an empty cell.</returns>
+    private static string ReadLocation(JsonElement finding)
+    {
+        var locations = ReadArray(finding, "locations");
+        var location = locations.MoveNext() ? ReadProperty(locations.Current, "physicalLocation") : default;
+        var path = ReadCell(ReadProperty(location, "artifactLocation"), "uri");
+        var line = ReadProperty(ReadProperty(location, "region"), "startLine");
+        return path.Length > 0 && line.ValueKind is JsonValueKind.Number && line.TryGetInt32(out var number) && number > 0 ? $"{path}:{number}" : path;
     }
 
     /// <summary>Reads a JSON property that may be absent.</summary>
@@ -294,8 +352,26 @@ internal static partial class Program
     private static string ReadCell(JsonElement finding, string property)
     {
         var value = ReadProperty(finding, property);
-        return value.ValueKind is JsonValueKind.String && value.GetString() is { } text
-            ? WebUtility.HtmlEncode(text).Replace("|", "&#124;", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ')
-            : string.Empty;
+        if (value.ValueKind is not JsonValueKind.String || value.GetString() is not { } text)
+        {
+            return string.Empty;
+        }
+
+        if (text.Length > MaxCellLength)
+        {
+            text = $"{text.AsSpan(0, MaxCellLength)}…";
+        }
+
+        // Encode Markdown punctuation and mentions as well as HTML from the scan output.
+        return WebUtility.HtmlEncode(text)
+            .Replace("|", "&#124;", StringComparison.Ordinal)
+            .Replace("@", "&#64;", StringComparison.Ordinal)
+            .Replace("[", "&#91;", StringComparison.Ordinal)
+            .Replace("]", "&#93;", StringComparison.Ordinal)
+            .Replace("`", "&#96;", StringComparison.Ordinal)
+            .Replace("*", "&#42;", StringComparison.Ordinal)
+            .Replace("_", "&#95;", StringComparison.Ordinal)
+            .Replace("\\", "&#92;", StringComparison.Ordinal)
+            .Replace('\r', ' ').Replace('\n', ' ');
     }
 }

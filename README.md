@@ -69,6 +69,7 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 | `workflow-common-publish-github-packages.yml` | Pushes packages to GitHub Packages. |
 | `workflow-common-sonarcloud.yml` | Builds and tests on one selected runner, then submits one SonarCloud analysis. |
 | `workflow-common-snyk.yml` | Runs Snyk Open Source, Code, Secrets, IaC and Container scans where configured. |
+| `workflow-common-snyk-pr-comment.yml` | Posts or updates one Snyk summary comment on each same-repository pull request. |
 | `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard on the default branch, publishes the result and uploads the SARIF report to code scanning. The caller grants `contents: read`, `id-token: write` and `security-events: write`. |
 | `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. |
 | `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows, Linux and macOS and runs it. |
@@ -108,6 +109,21 @@ the branch name. The token needs permission to create or update Snyk Projects. C
 | Snyk Container | Builds and scans the image from a root `Dockerfile`. Set `SNYK_CONTAINER_DOCKERFILE` for a different Dockerfile or `SNYK_CONTAINER_CONTEXT` for a build context other than the repository root. If Snyk runs on Windows or macOS, the shared build runs the container scan in its existing Ubuntu job. |
 
 All Snyk scans skip fork pull requests. Set `SNYK_API` only if your Snyk instance has a different API host.
+
+To post the scan summary on a pull request, set `snykPrComment: true` in the build job's `with:` block. Then add this job
+to the same workflow, using the same `actions-common` SHA as the build job:
+
+```yaml
+  snyk-comment:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      pull-requests: write
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-snyk-pr-comment.yml@<sha> # main
+```
+
+Each scan has a collapsible section with its status and a findings table. The Secrets section shows only a count.
+The comment uses the current pull request commit and updates in place. It does not change Snyk dashboard publishing.
 
 Snyk Open Source and SonarCloud choose one runner by reading the checkout's project and build declarations. Apple targets use
 macOS, Windows targets use Windows, and other projects use Ubuntu. Set `SNYK_RUNS_ON` or the SonarCloud
