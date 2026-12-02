@@ -1,4 +1,4 @@
-name: Common Snyk dependency scan
+name: Common Snyk scans
 
 permissions:
   contents: read
@@ -109,7 +109,7 @@ jobs:
       - name: Install the Snyk CLI
         uses: $/.github/actions/setup-snyk
 
-      - name: Scan dependencies
+      - name: Scan dependency vulnerabilities and licenses (Snyk Open Source)
         shell: bash
         working-directory: ${{ inputs.srcFolder }}
         env:
@@ -121,3 +121,72 @@ jobs:
         run: >-
           snyk test "$SCAN_TARGET" --fail-fast --dotnet-runtime-resolution
           ${SCAN_FRAMEWORK:+"$SCAN_FRAMEWORK"}
+
+  repository:
+    name: Snyk repository scans
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    env:
+      SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+      SNYK_SCAN_IAC_PATH: ${{ vars.SNYK_IAC_PATH || '.' }}
+      SNYK_SCAN_CONTEXT: ${{ vars.SNYK_CONTAINER_CONTEXT || '.' }}
+      SNYK_SCAN_DOCKERFILE: ${{ vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile' }}
+      SNYK_SCAN_IMAGE: snyk-scan:${{ github.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 11 for the CLI installer
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: '11.0.x'
+          stamp-version: 'false'
+
+      - name: Install the Snyk CLI
+        id: install
+        uses: $/.github/actions/setup-snyk
+
+      - name: Scan source code (Snyk Code)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && vars.SNYK_CODE_ENABLED != 'false' }}
+        shell: bash
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+        run: snyk code test .
+
+      - name: Scan for hardcoded credentials (Snyk Secrets)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && vars.SNYK_SECRETS_ENABLED == 'true' }}
+        shell: bash
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+        run: snyk secrets test .
+
+      - name: Scan infrastructure definitions (Snyk IaC)
+        if: >-
+          ${{ !cancelled() && steps.install.outcome == 'success' &&
+          (vars.SNYK_IAC_PATH != '' || hashFiles('**/*.tf', '**/*.tf.json') != '') }}
+        shell: bash
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+        run: snyk iac test "./$SNYK_SCAN_IAC_PATH"
+
+      - name: Build the container image from the checkout
+        id: image
+        if: >-
+          ${{ !cancelled() && steps.install.outcome == 'success' &&
+          (vars.SNYK_CONTAINER_DOCKERFILE != '' || hashFiles('Dockerfile') != '') }}
+        shell: bash
+        run: docker build --file "./$SNYK_SCAN_DOCKERFILE" --tag "$SNYK_SCAN_IMAGE" "./$SNYK_SCAN_CONTEXT"
+
+      - name: Scan the container image (Snyk Container)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        shell: bash
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+        run: snyk container test "$SNYK_SCAN_IMAGE" --file="./$SNYK_SCAN_DOCKERFILE"
