@@ -4,9 +4,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using static System.Environment;
 
 const int UsageError = 2;
@@ -53,7 +55,7 @@ var commentPath = GetEnvironmentVariable("SNYK_PR_COMMENT") is "true" && GetEnvi
 
 if (skipReason.Length > 0)
 {
-    await Program.WriteSummaryAsync(title, $"Skipped: {skipReason}", null, showDetails, false, ("⚪ Skipped", commentPath), cancellationToken);
+    await Program.WriteSummaryAsync(title, ($"Skipped: {skipReason}", null), null, showDetails, false, ("⚪ Skipped", commentPath), cancellationToken);
     return 0;
 }
 
@@ -83,7 +85,8 @@ if (mode is Container)
     var result = await Process.RunAsync(build, cancellationToken);
     if (result.ExitCode is not 0)
     {
-        await Program.WriteSummaryAsync(title, $"Image build failed (exit {result.ExitCode}).", null, showDetails, true, ("🟠 Scan failed", commentPath), cancellationToken);
+        var buildStatus = $"Image build failed (exit {result.ExitCode}). The docker build output is in the job log.";
+        await Program.WriteSummaryAsync(title, (buildStatus, null), null, showDetails, true, ("🟠 Scan failed", commentPath), cancellationToken);
         return 0;
     }
 }
@@ -123,36 +126,27 @@ scanArguments.Add($"--sarif-file-output={reportPath}");
 
 try
 {
-    var command = Program.Command("snyk", workingDirectory, scanArguments);
-    int exitCode;
-    if (!showDetails)
-    {
-        // Only the finding count goes to GitHub, never credential text or source snippets.
-        command.RedirectStandardOutput = true;
-        command.RedirectStandardError = true;
-        exitCode = (await Process.RunAndCaptureTextAsync(command, cancellationToken)).ExitStatus.ExitCode;
-    }
-    else
-    {
-        exitCode = (await Process.RunAsync(command, cancellationToken)).ExitCode;
-    }
+    // The secrets scan echoes nothing, so credential text and source snippets never reach the log.
+    var (exitCode, failure) = await Program.RunSnykAsync(workingDirectory, scanArguments, showDetails, cancellationToken);
 
     var status = exitCode switch
     {
-        0 => "Completed. No findings.",
-        1 => "Completed with findings.",
-        _ => $"Scan or report failed (exit {exitCode}). See the job log.",
+        Program.NoFindings => "Completed. No findings.",
+        Program.HasFindings => "Completed with findings.",
+        Program.NothingToScan => "Nothing to scan. Snyk found no supported files.",
+        _ => $"Scan or report failed (exit {exitCode}).",
     };
 
     var badge = exitCode switch
     {
-        0 => "🟢 No findings",
-        1 => "🔴 Findings",
+        Program.NoFindings => "🟢 No findings",
+        Program.HasFindings => "🔴 Findings",
+        Program.NothingToScan => "⚪ Nothing to scan",
         _ => "🟠 Scan failed",
     };
 
-    var warning = exitCode is not 0;
-    if (publish && exitCode is 0 or 1)
+    var warning = exitCode is not (Program.NoFindings or Program.NothingToScan);
+    if (publish && exitCode is Program.NoFindings or Program.HasFindings)
     {
         var uploaded = true;
         if (monitor)
@@ -169,15 +163,16 @@ try
                 scanArguments.Add(remoteRepository);
             }
 
-            var result = await Process.RunAsync(Program.Command("snyk", workingDirectory, scanArguments), cancellationToken);
-            uploaded = result.ExitCode is 0;
+            var (monitorExitCode, monitorFailure) = await Program.RunSnykAsync(workingDirectory, scanArguments, true, cancellationToken);
+            uploaded = monitorExitCode is Program.NoFindings;
+            failure ??= monitorFailure;
         }
 
-        status += uploaded ? " Published to Snyk." : " Snyk publication failed. See the job log.";
+        status += uploaded ? " Published to Snyk." : " Snyk publication failed.";
         warning |= !uploaded;
     }
 
-    await Program.WriteSummaryAsync(title, status, reportPath, showDetails, warning, (badge, commentPath), cancellationToken);
+    await Program.WriteSummaryAsync(title, (status, failure), reportPath, showDetails, warning, (badge, commentPath), cancellationToken);
 }
 finally
 {
@@ -189,6 +184,15 @@ return 0;
 /// <summary>Runs scan tools and renders their results as GitHub job output.</summary>
 internal static partial class Program
 {
+    /// <summary>Snyk's exit code when the scan finished without findings.</summary>
+    internal const int NoFindings = 0;
+
+    /// <summary>Snyk's exit code when the scan finished with findings.</summary>
+    internal const int HasFindings = 1;
+
+    /// <summary>Snyk's exit code when it found no files it can scan.</summary>
+    internal const int NothingToScan = 3;
+
     /// <summary>Limits the length of the findings table in the job summary.</summary>
     private const int MaxFindings = 15;
 
@@ -197,6 +201,12 @@ internal static partial class Program
 
     /// <summary>Limits the displayed length of rule IDs, levels and locations.</summary>
     private const int MaxCellLength = 240;
+
+    /// <summary>Limits how many lines of Snyk error output reach the summary.</summary>
+    private const int MaxFailureLines = 20;
+
+    /// <summary>Starts the line Snyk prints for an error title.</summary>
+    private const string ErrorPrefix = "ERROR ";
 
     /// <summary>Builds a process command without shell argument parsing.</summary>
     /// <param name="fileName">The tool executable.</param>
@@ -214,9 +224,37 @@ internal static partial class Program
         return start;
     }
 
+    /// <summary>Runs one Snyk command, echoes its output to the job log and extracts any error.</summary>
+    /// <param name="workingDirectory">The scan working directory.</param>
+    /// <param name="arguments">The Snyk arguments.</param>
+    /// <param name="echo">Whether the output may be written to the job log and its error detail to GitHub.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The exit code and the Markdown description of the error, if the command failed.</returns>
+    internal static async Task<(int ExitCode, string? Failure)> RunSnykAsync(
+        string workingDirectory,
+        IEnumerable<string> arguments,
+        bool echo,
+        CancellationToken cancellationToken)
+    {
+        var command = Command("snyk", workingDirectory, arguments);
+        command.RedirectStandardOutput = true;
+        command.RedirectStandardError = true;
+        var result = await Process.RunAndCaptureTextAsync(command, cancellationToken);
+        if (echo)
+        {
+            await Console.Out.WriteAsync(result.StandardOutput.AsMemory(), cancellationToken);
+            await Console.Error.WriteAsync(result.StandardError.AsMemory(), cancellationToken);
+        }
+
+        var exitCode = result.ExitStatus.ExitCode;
+        return (exitCode, exitCode is NoFindings or HasFindings or NothingToScan
+            ? null
+            : DescribeFailure($"{result.StandardOutput}\n{result.StandardError}", echo));
+    }
+
     /// <summary>Writes a status annotation and a bounded SARIF summary for one scan.</summary>
     /// <param name="title">The display name of the scan.</param>
-    /// <param name="status">What happened to the scan and publication.</param>
+    /// <param name="status">What happened to the scan and publication, and the Markdown explanation of a failure.</param>
     /// <param name="reportPath">The SARIF file, when requested.</param>
     /// <param name="showDetails">Whether to include details beyond the finding count.</param>
     /// <param name="warning">Whether the outcome needs attention.</param>
@@ -225,22 +263,26 @@ internal static partial class Program
     /// <returns>A task that completes when GitHub output is written.</returns>
     internal static async Task WriteSummaryAsync(
         string title,
-        string status,
+        (string Text, string? Failure) status,
         string? reportPath,
         bool showDetails,
         bool warning,
         (string Badge, string? Path) comment,
         CancellationToken cancellationToken)
     {
-        Console.WriteLine($"::{(warning ? "warning" : "notice")} title=Snyk {title}::{status}");
+        Console.WriteLine($"::{(warning ? "warning" : "notice")} title=Snyk {title}::{status.Text}");
         var summaryPath = GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
         if (string.IsNullOrEmpty(summaryPath) && comment.Path is null)
         {
             return;
         }
 
-        var summary = new StringBuilder().AppendLine(status).AppendLine();
-        if (reportPath is not null && File.Exists(reportPath))
+        var summary = new StringBuilder().AppendLine(status.Text).AppendLine();
+        if (status.Failure is { } failure)
+        {
+            _ = summary.AppendLine(failure);
+        }
+        else if (reportPath is not null && File.Exists(reportPath))
         {
             try
             {
@@ -304,7 +346,7 @@ internal static partial class Program
             }
         }
 
-        _ = summary.AppendLine($"**Findings:** {count}");
+        _ = summary.AppendLine(CultureInfo.InvariantCulture, $"**Findings:** {count}");
         if (rows.Length > 0)
         {
             _ = summary.AppendLine().AppendLine("| Level | Rule | Location |").AppendLine("| --- | --- | --- |").Append(rows);
@@ -312,7 +354,7 @@ internal static partial class Program
 
         if (includeRules && count > shown)
         {
-            _ = summary.AppendLine().AppendLine($"Showing {shown} of {count}. See the job log for all findings.");
+            _ = summary.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"Showing {shown} of {count}. See the job log for all findings.");
         }
     }
 
@@ -352,11 +394,14 @@ internal static partial class Program
     private static string ReadCell(JsonElement finding, string property)
     {
         var value = ReadProperty(finding, property);
-        if (value.ValueKind is not JsonValueKind.String || value.GetString() is not { } text)
-        {
-            return string.Empty;
-        }
+        return value.ValueKind is not JsonValueKind.String || value.GetString() is not { } text ? string.Empty : Escape(text);
+    }
 
+    /// <summary>Shortens scan output and escapes it for GitHub Markdown.</summary>
+    /// <param name="text">Text from the scan output.</param>
+    /// <returns>The escaped text on one line.</returns>
+    private static string Escape(string text)
+    {
         if (text.Length > MaxCellLength)
         {
             text = $"{text.AsSpan(0, MaxCellLength)}…";
@@ -374,4 +419,111 @@ internal static partial class Program
             .Replace("\\", "&#92;", StringComparison.Ordinal)
             .Replace('\r', ' ').Replace('\n', ' ');
     }
+
+    /// <summary>Turns Snyk's error output into a short Markdown explanation.</summary>
+    /// <param name="output">The combined standard output and error text.</param>
+    /// <param name="includeDetail">Whether to include the error detail and raw output, not only its title.</param>
+    /// <returns>The Markdown explanation.</returns>
+    /// <remarks>
+    /// Snyk prints errors as an <c>ERROR   Title (SNYK-XXX-0000)</c> line, indented detail lines,
+    /// then <c>Status:</c>, <c>Docs:</c>, <c>Tip:</c> and <c>ID:</c> lines. Output in any other
+    /// shape falls back to its last lines.
+    /// </remarks>
+    private static string DescribeFailure(string output, bool includeDetail)
+    {
+        var lines = AnsiEscape().Replace(output, string.Empty).Split('\n', StringSplitOptions.TrimEntries);
+        var start = Array.FindIndex(lines, static line => line.StartsWith(ErrorPrefix, StringComparison.Ordinal));
+        if (start < 0)
+        {
+            return includeDetail ? DescribeLastLines(lines) : "Snyk did not report an error message. See the job log.";
+        }
+
+        var description = new StringBuilder()
+            .AppendLine(CultureInfo.InvariantCulture, $"**{Escape(lines[start][ErrorPrefix.Length..].Trim())}**");
+        return includeDetail ? AppendErrorDetail(description, lines, start + 1).ToString() : description.ToString();
+    }
+
+    /// <summary>Shows the last non-empty lines of output that has no Snyk error block.</summary>
+    /// <param name="lines">The trimmed output lines.</param>
+    /// <returns>The Markdown block.</returns>
+    private static string DescribeLastLines(string[] lines)
+    {
+        var tail = new Queue<string>(MaxFailureLines);
+        foreach (var line in lines)
+        {
+            if (line.Length is 0)
+            {
+                continue;
+            }
+
+            if (tail.Count == MaxFailureLines)
+            {
+                _ = tail.Dequeue();
+            }
+
+            tail.Enqueue(Escape(line));
+        }
+
+        return new StringBuilder().AppendLine("Snyk output:").AppendLine().AppendLine("<pre>")
+            .AppendJoin('\n', tail).AppendLine().AppendLine("</pre>").ToString();
+    }
+
+    /// <summary>Adds the explanation, HTTP status and documentation link that follow a Snyk error title.</summary>
+    /// <param name="description">The description to append to.</param>
+    /// <param name="lines">The trimmed output lines.</param>
+    /// <param name="first">The index of the first line after the title.</param>
+    /// <returns>The description.</returns>
+    private static StringBuilder AppendErrorDetail(StringBuilder description, string[] lines, int first)
+    {
+        var detail = new List<string>();
+        var footer = new List<string>();
+        var end = Math.Min(lines.Length, first + MaxFailureLines);
+        for (var i = first; i < end; i++)
+        {
+            var line = lines[i];
+            if (line.StartsWith("ID:", StringComparison.Ordinal) || line.StartsWith(ErrorPrefix, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            if (ReadLabel(line, "Status:") is { } httpStatus)
+            {
+                footer.Add($"Status: {Escape(httpStatus)}");
+            }
+            else if (ReadLabel(line, "Docs:") is { } docs)
+            {
+                footer.Add(DocumentationLink(docs));
+            }
+            else if (line.Length > 0 && !line.StartsWith("Tip:", StringComparison.Ordinal))
+            {
+                detail.Add(Escape(line));
+            }
+        }
+
+        if (detail.Count > 0)
+        {
+            _ = description.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"> {string.Join(' ', detail)}");
+        }
+
+        return footer.Count > 0 ? description.AppendLine().AppendLine(string.Join(" · ", footer)) : description;
+    }
+
+    /// <summary>Reads the value after a label such as <c>Docs:</c>.</summary>
+    /// <param name="line">The trimmed output line.</param>
+    /// <param name="label">The label, including its colon.</param>
+    /// <returns>The value, or <see langword="null"/> when the line has another label or the value is empty.</returns>
+    private static string? ReadLabel(string line, string label) =>
+        line.StartsWith(label, StringComparison.Ordinal) && line[label.Length..].Trim() is { Length: > 0 } value ? value : null;
+
+    /// <summary>Links Snyk's own documentation; any other address stays plain text.</summary>
+    /// <param name="docs">The documentation address Snyk printed.</param>
+    /// <returns>The Markdown link or escaped text.</returns>
+    private static string DocumentationLink(string docs) =>
+        docs.StartsWith("https://docs.snyk.io/", StringComparison.Ordinal) && Uri.IsWellFormedUriString(docs, UriKind.Absolute)
+            ? $"[How to fix this]({docs})"
+            : $"Docs: {Escape(docs)}";
+
+    /// <summary>Matches terminal colour and cursor codes in Snyk's output.</summary>
+    [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
+    private static partial Regex AnsiEscape();
 }
