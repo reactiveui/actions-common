@@ -48,6 +48,16 @@ on:
         default: false
         description: 'Force a macOS build on code changes. The workflow detects Apple targets by default.'
 
+      macosRunner:
+        type: string
+        default: 'macos-latest'
+        description: 'Runner label for the macOS build, e.g. "xcode-27" for the image that carries Xcode 27.'
+
+      xcodeVersion:
+        type: string
+        default: ''
+        description: 'Xcode the macOS build selects, as installed on the runner (e.g. "27.2" for /Applications/Xcode_27.2.app). Empty keeps the image default.'
+
       minverMinimumMajorMinor:
         type: string
         default: ''
@@ -255,7 +265,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.code != 'false' && (needs.changes.outputs.macos == 'true' || inputs.includeMacOS) && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.code != 'false' && (needs.changes.outputs.macos == 'true' || inputs.includeMacOS) && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
     env:
       DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
     steps:
@@ -264,6 +274,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+
+      # Each .NET Apple SDK asks for one Xcode version, and a runner image defaults to whichever Xcode it ships.
+      - name: Select Xcode
+        if: needs.changes.outputs.code != 'false' && runner.os == 'macOS' && inputs.xcodeVersion != ''
+        env:
+          XCODE_VERSION: ${{ inputs.xcodeVersion }}
+        run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
       - name: Setup .NET Environment
         if: needs.changes.outputs.code != 'false'
