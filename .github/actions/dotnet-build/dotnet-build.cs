@@ -9,11 +9,25 @@ const int UsageError = 2;
 
 const string Dotnet = "dotnet";
 
-if (args is not [var srcFolder, var solutionFile, var configuration, var restoreOnly, var createPackages, var packageOutput])
+if (args is not [])
 {
-    Console.WriteLine("::error::Expected the source folder, solution file, configuration, restore-only flag, create-packages flag and package output folder.");
+    Console.WriteLine("::error::Expected no arguments. The inputs come from the SRC_FOLDER, SOLUTION_FILE, CONFIGURATION, RESTORE_ONLY, CREATE_PACKAGES and PACKAGE_OUTPUT environment variables.");
     return UsageError;
 }
+
+// The inputs come from the environment, not from arguments. This step runs under the CodeQL build tracer on
+// Windows, which rewrites the dotnet command line and can drop an empty argument such as an unset solution file.
+var srcFolder = GetEnvironmentVariable("SRC_FOLDER") ?? string.Empty;
+
+var solutionFile = GetEnvironmentVariable("SOLUTION_FILE") ?? string.Empty;
+
+var configuration = GetEnvironmentVariable("CONFIGURATION") ?? string.Empty;
+
+var restoreOnly = GetEnvironmentVariable("RESTORE_ONLY") ?? string.Empty;
+
+var createPackages = GetEnvironmentVariable("CREATE_PACKAGES") ?? string.Empty;
+
+var packageOutput = GetEnvironmentVariable("PACKAGE_OUTPUT") ?? string.Empty;
 
 var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? throw new InvalidOperationException("GITHUB_WORKSPACE is required.");
 

@@ -40,4 +40,4 @@ runs:
         RESTORE_ONLY: ${{ inputs.restore-only }}
         CREATE_PACKAGES: ${{ inputs.create-packages }}
         PACKAGE_OUTPUT: ${{ inputs.package-output }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/dotnet-build.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$CONFIGURATION" "$RESTORE_ONLY" "$CREATE_PACKAGES" "$PACKAGE_OUTPUT"
+      run: dotnet run --file "$GITHUB_ACTION_PATH/dotnet-build.cs"
