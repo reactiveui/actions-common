@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:package Refit
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -6,6 +8,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Refit;
 using static System.Environment;
 
 const string DownloadBase = "https://downloads.snyk.io/cli";
@@ -35,9 +38,11 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(InstallTime
 
 var cancellationToken = timeout.Token;
 
-using var client = new HttpClient();
+var downloads = RestService.ForGenerated<IDownloadApi>(
+    DownloadBase,
+    new RefitSettings { HttpMessageHandlerFactory = static () => new HttpRetryHandler(new()) { InnerHandler = new HttpClientHandler() } });
 
-await using var manifestStream = await client.GetStreamAsync(new Uri($"{DownloadBase}/stable/release.json"), cancellationToken);
+await using var manifestStream = await downloads.StreamAsync(new($"{DownloadBase}/stable/release.json"), cancellationToken);
 
 using var manifest = await JsonDocument.ParseAsync(manifestStream, cancellationToken: cancellationToken);
 
@@ -58,7 +63,7 @@ var executablePath = Path.Combine(installDirectory, OperatingSystem.IsWindows() 
 // Use the manifest's version rather than the moving channel URL to download the matching binary.
 await using (var destination = File.Create(executablePath))
 {
-    await using var download = await client.GetStreamAsync(new Uri($"{DownloadBase}/v{version}/{assetName}"), cancellationToken);
+    await using var download = await downloads.StreamAsync(new($"{DownloadBase}/v{version}/{assetName}"), cancellationToken);
     await download.CopyToAsync(destination, cancellationToken);
 }
 
@@ -79,3 +84,19 @@ if (!OperatingSystem.IsWindows())
 await File.AppendAllLinesAsync(githubPath, [installDirectory], cancellationToken);
 
 Console.WriteLine($"Installed Snyk {version} ({assetName}).");
+
+/// <summary>Installs the checksum-verified Snyk CLI and adds it to the job's PATH.</summary>
+internal static partial class Program
+{
+    /// <summary>Downloads the Snyk release manifest and CLI.</summary>
+    [Headers("User-Agent: reactiveui-actions-common")]
+    internal interface IDownloadApi
+    {
+        /// <summary>Opens a download as a stream.</summary>
+        /// <param name="url">The absolute URL.</param>
+        /// <param name="cancellationToken">The operation cancellation token.</param>
+        /// <returns>The response body.</returns>
+        [Get("")]
+        Task<Stream> StreamAsync([Url] Uri url, CancellationToken cancellationToken);
+    }
+}

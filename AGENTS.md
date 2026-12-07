@@ -184,10 +184,11 @@ Use the newest C# the .NET 11 SDK accepts:
 
 ## Skipping Jobs by Changed Files
 
-- The build, SonarCloud and AOT workflows start with a `changes` job that runs `detect-changes`.
-- A push or pull request that only changes `.github` skips the code jobs.
-- **CodeQL never skips by changed files.** A code scanning merge rule waits for every analysis the default branch
-  has. A skipped language uploads nothing and blocks the merge.
+- The build and AOT workflows start with a `changes` job that runs `detect-changes`.
+- **The build, tests, Codecov, CodeQL and SonarCloud never skip by changed files.** Codecov and code scanning merge
+  rules wait for a result on every commit. A skipped job uploads nothing and blocks the merge.
+- Snyk and the AOT workflow skip a push or pull request that only changes `.github`. The build uses `detect-changes`
+  to add macOS and to choose the analysis runner.
 - **Skip with `if:`, never with `paths:` filters.** Repositories require these checks. A skipped job passes a
   required check, and a workflow that never starts leaves the check waiting.
 - **A matrix job skips its steps, not the job.** A skipped matrix job reports one check without the matrix values,

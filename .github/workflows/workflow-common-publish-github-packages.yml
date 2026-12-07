@@ -1,7 +1,7 @@
 name: Common publish to GitHub Packages workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 on:
   workflow_call:
@@ -13,8 +13,9 @@ on:
 
 jobs:
   publish-github-packages:
+    name: publish-github-packages
     permissions:
-      packages: write
+      packages: write # push the packages to GitHub Packages
     runs-on: ubuntu-latest
     steps:
       - name: Download packages

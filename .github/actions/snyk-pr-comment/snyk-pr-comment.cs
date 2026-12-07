@@ -1,16 +1,17 @@
-#!/usr/bin/env dotnet run
+#!/usr/bin/env -S dotnet run --file
+#:property TargetFramework=net11.0
+#:property PublishAot=false
+#:package Refit
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-#:property TargetFramework=net11.0
-#:package Refit@17.1.0
-
 using System.Globalization;
-using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.Json;
-using Actions.Common.GitHub;
+using System.Text.Json.Serialization;
+using Refit;
 using static System.Environment;
 
 const string Marker = "<!-- reactiveui:snyk-pr-summary -->";
@@ -41,7 +42,7 @@ var container = Path.Combine(root, "snyk-pr-report-container", "container.md");
 
 if (!Directory.Exists(scans) && !File.Exists(container))
 {
-    Console.WriteLine("No Snyk results to post for this run.");
+    Console.WriteLine("::notice::No Snyk results to post for this run.");
     return;
 }
 
@@ -73,7 +74,7 @@ var summary = new StringBuilder()
     .AppendLine(Marker)
     .AppendLine("### Snyk security scan")
     .AppendLine()
-    .AppendLine($"Commit [`{headCommit[..ShortCommitLength]}`]({server}/{repository}/commit/{headCommit}) · [Workflow logs]({server}/{repository}/actions/runs/{run})")
+    .AppendLine(CultureInfo.InvariantCulture, $"Commit [`{headCommit[..ShortCommitLength]}`]({server}/{repository}/commit/{headCommit}) · [Workflow logs]({server}/{repository}/actions/runs/{run})")
     .AppendLine();
 
 var hasReport = false;
@@ -92,73 +93,148 @@ foreach (var (mode, title) in new (string, string)[]
     }
     else
     {
-        _ = summary.AppendLine($"<details>\n<summary>🟠 No result · {title}</summary>\n\nNo scan result was recorded. See the workflow logs.\n\n</details>\n");
+        _ = summary.AppendLine(CultureInfo.InvariantCulture, $"<details>\n<summary>🟠 No result · {title}</summary>\n\nNo scan result was recorded. See the workflow logs.\n\n</details>\n");
     }
 }
 
 if (!hasReport)
 {
-    Console.WriteLine("No Snyk results to post for this run.");
+    Console.WriteLine("::notice::No Snyk results to post for this run.");
     return;
 }
 
-using var client = GitHubClients.Create(token, TimeProvider.System);
+var api = CreateGitHubApi(token);
 
-var issue = $"repos/{repository}/issues/{number}";
-
-var commentId = await FindCommentAsync(client, issue, cancellationToken);
+var commentId = await FindCommentAsync(api, repository, number, cancellationToken);
 
 // Runs finish out of order when commits are pushed before a scan finishes.
-using var pull = await ReadAsync(client, $"repos/{repository}/pulls/{number}", cancellationToken);
+var pull = await api.PullRequestAsync(repository, number, cancellationToken);
 
-if (pull.RootElement.GetProperty("state").GetString() is not "open"
-    || !string.Equals(pull.RootElement.GetProperty("head").GetProperty("sha").GetString(), headCommit, StringComparison.Ordinal))
+if (pull.State is not "open" || !string.Equals(pull.Head.Sha, headCommit, StringComparison.Ordinal))
 {
-    Console.WriteLine("The pull request is closed or has a newer commit. Leaving the comment unchanged.");
+    Console.WriteLine("::notice::The pull request is closed or has a newer commit. Leaving the comment unchanged.");
     return;
 }
 
-using var request = new HttpRequestMessage(
-    commentId.HasValue ? HttpMethod.Patch : HttpMethod.Post,
-    new Uri(commentId is { } existingId ? $"repos/{repository}/issues/comments/{existingId}" : $"{issue}/comments", UriKind.Relative));
+var body = new GitHubComment(summary.ToString());
 
-request.Content = JsonContent.Create(new(summary.ToString()), GitHubJson.Default.GitHubComment);
+if (commentId is { } existingId)
+{
+    await api.EditCommentAsync(repository, existingId, body, cancellationToken);
+    Console.WriteLine("Updated the Snyk comment.");
+}
+else
+{
+    await api.CommentAsync(repository, number, body, cancellationToken);
+    Console.WriteLine("Posted the Snyk comment.");
+}
 
-using var response = await client.SendAsync(request, cancellationToken);
-
-_ = response.EnsureSuccessStatusCode();
-
-Console.WriteLine(commentId.HasValue ? "Updated the Snyk comment." : "Posted the Snyk comment.");
-
-static async Task<long?> FindCommentAsync(HttpClient client, string issue, CancellationToken cancellationToken)
+static async Task<long?> FindCommentAsync(IGitHubApi api, string repository, int number, CancellationToken cancellationToken)
 {
     var page = 1;
     while (true)
     {
-        using var comments = await ReadAsync(client, $"{issue}/comments?per_page={PageSize}&page={page}", cancellationToken);
-        foreach (var comment in comments.RootElement.EnumerateArray())
+        var comments = await api.CommentsAsync(repository, number, page, cancellationToken);
+        page++;
+        foreach (var comment in comments)
         {
-            var author = comment.GetProperty("user");
-            if (author.ValueKind is JsonValueKind.Object && author.GetProperty("login").GetString() is "github-actions[bot]"
-                && comment.GetProperty("body").GetString()?.StartsWith(Marker, StringComparison.Ordinal) is true)
+            if (comment.User?.Login is "github-actions[bot]" && comment.Body?.StartsWith(Marker, StringComparison.Ordinal) is true)
             {
-                return comment.GetProperty("id").GetInt64();
+                return comment.Id;
             }
         }
 
-        if (comments.RootElement.GetArrayLength() < PageSize)
+        if (comments.Count < PageSize)
         {
             return null;
         }
-
-        page++;
     }
 }
 
-static async Task<JsonDocument> ReadAsync(HttpClient client, string resource, CancellationToken cancellationToken)
+/// <summary>Posts or updates one comment with the current pull request's Snyk scan results.</summary>
+internal static partial class Program
 {
-    using var response = await client.GetAsync(new Uri(resource, UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-    _ = response.EnsureSuccessStatusCode();
-    await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-    return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+    /// <summary>The GitHub endpoints the comment uses.</summary>
+    [Headers("Authorization: Bearer", "User-Agent: reactiveui-actions-common", "Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28")]
+    internal interface IGitHubApi
+    {
+        /// <summary>Reads one page of a pull request's comments.</summary>
+        /// <param name="repository">The owner and repository.</param>
+        /// <param name="number">The pull request number.</param>
+        /// <param name="page">The 1-based page number.</param>
+        /// <param name="cancellationToken">The operation cancellation token.</param>
+        /// <returns>The comments on the page.</returns>
+        [Get("/repos/{**repository}/issues/{number}/comments?per_page=100&page={page}")]
+        Task<List<GitHubIssueComment>> CommentsAsync(string repository, int number, int page, CancellationToken cancellationToken);
+
+        /// <summary>Posts a comment on a pull request.</summary>
+        /// <param name="repository">The owner and repository.</param>
+        /// <param name="number">The pull request number.</param>
+        /// <param name="comment">The comment body.</param>
+        /// <param name="cancellationToken">The operation cancellation token.</param>
+        /// <returns>A task representing the request.</returns>
+        [Post("/repos/{**repository}/issues/{number}/comments")]
+        Task CommentAsync(string repository, int number, [Body] GitHubComment comment, CancellationToken cancellationToken);
+
+        /// <summary>Replaces the body of an existing comment.</summary>
+        /// <param name="repository">The owner and repository.</param>
+        /// <param name="id">The comment identifier.</param>
+        /// <param name="comment">The new comment body.</param>
+        /// <param name="cancellationToken">The operation cancellation token.</param>
+        /// <returns>A task representing the request.</returns>
+        [Patch("/repos/{**repository}/issues/comments/{id}")]
+        Task EditCommentAsync(string repository, long id, [Body] GitHubComment comment, CancellationToken cancellationToken);
+
+        /// <summary>Reads a pull request's state and head commit.</summary>
+        /// <param name="repository">The owner and repository.</param>
+        /// <param name="number">The pull request number.</param>
+        /// <param name="cancellationToken">The operation cancellation token.</param>
+        /// <returns>The pull request.</returns>
+        [Get("/repos/{**repository}/pulls/{number}")]
+        Task<GitHubPullRequest> PullRequestAsync(string repository, int number, CancellationToken cancellationToken);
+    }
+
+    /// <summary>Creates a GitHub API client that retries with GitHub's rate-limit headers.</summary>
+    /// <param name="token">The GitHub token.</param>
+    /// <returns>The generated GitHub client.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static IGitHubApi CreateGitHubApi(string token) =>
+        RestService.ForGenerated<IGitHubApi>(
+            GetEnvironmentVariable("GITHUB_API_URL") ?? "https://api.github.com",
+            GitHubJson.Default,
+            new RefitSettings
+            {
+                AuthorizationHeaderValueGetter = (_, _) => ValueTask.FromResult(token),
+                HttpMessageHandlerFactory = static () => new HttpRetryHandler(new() { DelayProvider = RetryDelayProviders.GitHub }) { InnerHandler = new HttpClientHandler() },
+            });
+
+    /// <summary>Serializes the GitHub API contracts without reflection.</summary>
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonSerializable(typeof(GitHubComment))]
+    [JsonSerializable(typeof(List<GitHubIssueComment>))]
+    [JsonSerializable(typeof(GitHubPullRequest))]
+    internal sealed partial class GitHubJson : JsonSerializerContext;
+
+    /// <summary>A comment request.</summary>
+    /// <param name="Body">The comment Markdown.</param>
+    internal sealed record GitHubComment(string Body);
+
+    /// <summary>An existing comment on a pull request.</summary>
+    /// <param name="Id">The comment identifier.</param>
+    /// <param name="User">The author, or null for a deleted account.</param>
+    /// <param name="Body">The comment Markdown.</param>
+    internal sealed record GitHubIssueComment(long Id, GitHubUser? User, string? Body);
+
+    /// <summary>A GitHub account.</summary>
+    /// <param name="Login">The account name.</param>
+    internal sealed record GitHubUser(string Login);
+
+    /// <summary>A pull request's state and head commit.</summary>
+    /// <param name="State">The state, open or closed.</param>
+    /// <param name="Head">The head branch commit.</param>
+    internal sealed record GitHubPullRequest(string State, GitHubCommitReference Head);
+
+    /// <summary>A branch tip.</summary>
+    /// <param name="Sha">The commit SHA.</param>
+    internal sealed record GitHubCommitReference(string Sha);
 }

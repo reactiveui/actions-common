@@ -35,8 +35,7 @@ runs:
       env:
         SAFESIGN_VERSION: ${{ inputs.safesign-version }}
       run: |
-        dotnet tool install --global SafeSign --version "$SAFESIGN_VERSION"
-        echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+        dotnet tool install --tool-path "$RUNNER_TEMP/dotnet-tools" SafeSign --version "$SAFESIGN_VERSION"
 
     - name: Sign packages with SafeSign + verify
       shell: bash

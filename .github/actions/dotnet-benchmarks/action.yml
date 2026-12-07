@@ -33,6 +33,7 @@ runs:
       with:
         ref: ${{ inputs.revision }}
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Setup .NET Environment
       uses: $/.github/actions/dotnet-environment

@@ -1,7 +1,7 @@
 name: Common .NET build and release workflow (unsigned)
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 on:
   workflow_call:
@@ -44,8 +44,9 @@ on:
 
 jobs:
   build-release:
+    name: build-release
     permissions:
-      contents: write
+      contents: read # check out the code to pack
     runs-on: windows-latest
     outputs:
       semver2: ${{ steps.environment.outputs.nbgv-semver2 }}
@@ -54,6 +55,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET Environment
         id: environment
@@ -64,14 +66,15 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
           install-workloads: ${{ inputs.installWorkloads }}
 
-      - name: Build (dotnet)
+      - name: Build and pack NuGet packages
         if: inputs.useUNO == false
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
-          create-packages: 'false'
+          create-packages: 'true'
+          package-output: packages
 
       - name: Build (UNO)
         if: inputs.useUNO == true
@@ -82,7 +85,8 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
 
       # SOLUTION_FILE stays unquoted so an empty value passes no argument.
-      - name: Pack NuGet packages
+      - name: Pack NuGet packages (UNO)
+        if: inputs.useUNO == true
         shell: bash
         working-directory: ${{ inputs.srcFolder }}
         env:

@@ -1,11 +1,7 @@
 name: Common Snyk scans
 
-permissions:
-  contents: read
-
-env:
-  SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
-  SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+# Each job grants only what it uses.
+permissions: {}
 
 on:
   workflow_call:
@@ -41,11 +37,11 @@ on:
       runsOn:
         type: string
         default: ''
-        description: 'Override the runner selected from the .NET target platforms.'
+        description: 'Override the runner the dependency scan uses. The other scans run on Ubuntu.'
       containerOnBuildRunner:
         type: boolean
         default: false
-        description: 'Scan the container on the caller’s existing Ubuntu build runner.'
+        description: 'Skip the container scan when the caller runs it separately.'
       commentResults:
         type: boolean
         default: false
@@ -60,14 +56,18 @@ on:
 
 jobs:
   changes:
+    name: changes
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the commits to compare
     outputs:
       code: ${{ steps.changes.outputs.code }}
       runner: ${{ steps.changes.outputs.analysis-runner }}
       configured: ${{ steps.changes.outcome == 'success' }}
+    # A step condition cannot read secrets, so the job carries whether both are present.
     env:
       SNYK_CONFIGURED: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
     steps:
@@ -82,14 +82,26 @@ jobs:
         with:
           detect-analysis-runner: ${{ inputs.runsOn == '' }}
 
+  # The scans run side by side. Only the dependency scan needs the NuGet restore and the runner that matches the
+  # projects' target platforms. Building a container image needs Linux, so the other scans run on Ubuntu.
   scans:
-    name: Scan and report
+    name: ${{ matrix.title }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false' }}
-    runs-on: ${{ inputs.runsOn || needs.changes.outputs.runner || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.group == 'dependencies' && (inputs.runsOn || needs.changes.outputs.runner) || 'ubuntu-latest' }}
     continue-on-error: true
-    env:
-      SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
+    permissions:
+      contents: read # check out the code to scan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: dependencies
+            title: Snyk dependencies
+          - group: code
+            title: Snyk source code
+          - group: configuration
+            title: Snyk secrets, IaC and container
     steps:
       - name: Checkout
         id: checkout
@@ -103,22 +115,22 @@ jobs:
           dotnet-versions: ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
-          install-workloads: ${{ inputs.installWorkloads }}
+          install-workloads: ${{ matrix.group == 'dependencies' && inputs.installWorkloads }}
           stamp-version: 'false'
 
       - name: Restore dependencies
         id: restore
-        shell: bash
-        working-directory: ${{ inputs.srcFolder }}
-        env:
-          RESTORE_TARGET: ${{ inputs.projectFile || inputs.solutionFile }}
-        run: |
-          dotnet --version
-          dotnet restore ${RESTORE_TARGET:+"$RESTORE_TARGET"}
+        if: matrix.group == 'dependencies'
+        uses: $/.github/actions/dotnet-build
+        with:
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.projectFile || inputs.solutionFile }}
+          configuration: ''
+          restore-only: 'true'
 
       - name: Find the restored NuGet assets
         id: assets
-        if: inputs.projectFile != ''
+        if: matrix.group == 'dependencies' && inputs.projectFile != ''
         uses: $/.github/actions/resolve-nuget-assets
         with:
           project-file: ${{ inputs.projectFile }}
@@ -130,11 +142,14 @@ jobs:
         uses: $/.github/actions/setup-snyk
 
       - name: Scan dependency vulnerabilities and licenses (Snyk Open Source)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'dependencies' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
         with:
           mode: nuget
           directory: ${{ inputs.srcFolder }}
@@ -143,54 +158,66 @@ jobs:
           skip-reason: ${{ steps.restore.outcome != 'success' && 'NuGet restore did not complete.' || (inputs.projectFile != '' && steps.assets.outcome != 'success' && 'The restored assets could not be found.') || '' }}
 
       - name: Scan source code (Snyk Code)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'code' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
         with:
           mode: code
           skip-reason: ${{ vars.SNYK_CODE_ENABLED == 'false' && 'Snyk Code is disabled for this repository.' || '' }}
 
       - name: Scan for hardcoded credentials (Snyk Secrets)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'configuration' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
         with:
           mode: secrets
           skip-reason: ${{ vars.SNYK_SECRETS_ENABLED != 'true' && 'Snyk Secrets is not enabled for this repository.' || '' }}
 
       - name: Scan infrastructure definitions (Snyk IaC)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'configuration' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
         with:
           mode: iac
           target: ${{ format('./{0}', vars.SNYK_IAC_PATH || '.') }}
           skip-reason: ${{ vars.SNYK_IAC_PATH == '' && hashFiles('**/*.tf', '**/*.tf.json') == '' && 'No Terraform files or configured IaC path.' || '' }}
 
       - name: Scan the container image (Snyk Container)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'configuration' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
           SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ inputs.snykApi || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.commentResults }}
         with:
           mode: container
           target: ${{ format('./{0}', vars.SNYK_CONTAINER_CONTEXT || '.') }}
           option: ${{ format('./{0}', vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile') }}
-          skip-reason: ${{ (vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '' && 'No Dockerfile.') || (inputs.containerOnBuildRunner && 'See the existing Ubuntu build job for this scan.') || (runner.os != 'Linux' && 'Building the image requires a Linux runner.') || '' }}
+          skip-reason: ${{ (vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '' && 'No Dockerfile.') || (inputs.containerOnBuildRunner && 'The caller runs the container scan separately.') || '' }}
 
       - name: Save results for the pull request comment
-        if: ${{ !cancelled() && env.SNYK_PR_COMMENT == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && inputs.commentResults }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: snyk-pr-report-scans
+          name: snyk-pr-report-${{ matrix.group }}
           path: ${{ runner.temp }}/snyk-pr-report/*.md
           if-no-files-found: ignore
           overwrite: true

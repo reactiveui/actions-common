@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '30 5 * * 1'
+  workflow_dispatch:
+
+# Each job grants only what it uses.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Keep the CodeQL job IDs and categories stable for code scanning merge protection.
+  analyze-csharp:
+    name: Build action scripts and analyze C#
+    permissions:
+      contents: read # check out the code
+      security-events: write # upload the CodeQL results
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET Environment
+        uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+
+      # CodeQL's buildless mode skips the file-based apps under .github, so it traces the script build instead.
+      - name: Initialize CodeQL for C#
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: csharp
+          build-mode: manual
+          queries: security-extended
+
+      - name: Build every action script
+        uses: $/.github/actions/validate-scripts
+
+      - name: Test the SonarCloud action script
+        shell: bash
+        run: dotnet run --file .github/tests/SonarCloudActionTests.cs -- --no-ansi --progress off
+
+      - name: Analyze C# with CodeQL
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:csharp
+
+  analyze-actions:
+    name: Analyze GitHub Actions with CodeQL
+    permissions:
+      contents: read # check out the code
+      security-events: write # upload the CodeQL results
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL for GitHub Actions
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: actions
+          queries: security-extended
+
+      - name: Analyze GitHub Actions with CodeQL
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:actions
+
+  # The branch ruleset requires only this check. It waits for every other job and fails when any of them failed, was
+  # cancelled or was skipped, so a new job needs no ruleset change.
+  ci-result:
+    name: ci-result
+    if: always()
+    needs: [analyze-csharp, analyze-actions]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Fail when a job failed, was cancelled or was skipped
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1

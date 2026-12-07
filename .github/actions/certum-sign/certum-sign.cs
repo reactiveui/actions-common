@@ -39,7 +39,7 @@ if (packages is [])
 Console.WriteLine("::group::sign packages");
 
 var sign = Process.Run(
-    "safesign",
+    Path.Combine(GetEnvironmentVariable("RUNNER_TEMP")!, "dotnet-tools", OperatingSystem.IsWindows() ? "safesign.exe" : "safesign"),
     ["sign", .. packages, "--provider", "certum", "--hash", "SHA256", "--timestamp-url", timestampUrl]);
 
 Console.WriteLine("::endgroup::");

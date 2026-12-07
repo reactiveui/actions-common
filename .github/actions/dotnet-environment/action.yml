@@ -1,11 +1,11 @@
 name: .NET Environment Setup
-description: Set up the .NET SDK, optional workloads and MinVer version stamping from the latest reachable tag.
+description: Install .NET 11 and any extra SDKs, set the .NET CLI environment, restore workloads and stamp the MinVer version.
 
 inputs:
   dotnet-versions:
-    description: 'Newline-separated list of .NET SDK versions. A job that builds or tests a project passes every SDK it targets.'
+    description: 'Newline-separated list of extra .NET SDKs to install alongside .NET 11.'
     required: false
-    default: '11.0.x'
+    default: ''
   src-folder:
     description: 'Folder containing the solution'
     required: false
@@ -57,17 +57,20 @@ runs:
     - name: Setup .NET SDK
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
       with:
+        skip-lts-prepass: true
         # The action scripts here and in the minver action run on .NET 11, whatever the caller builds with.
         dotnet-version: |
           ${{ inputs.dotnet-versions }}
           11.0.x
 
+    # Every later dotnet command in the job reads these, so they go to the job environment once here.
     - name: Configure .NET CLI environment
       shell: bash
       run: |
         echo "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1" >> "$GITHUB_ENV"
         echo "DOTNET_NOLOGO=1" >> "$GITHUB_ENV"
         echo "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> "$GITHUB_ENV"
+        echo "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1" >> "$GITHUB_ENV"
 
     - name: Configure Windows Defender exclusions
       if: runner.os == 'Windows'

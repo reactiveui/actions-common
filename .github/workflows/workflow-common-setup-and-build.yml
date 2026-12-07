@@ -1,7 +1,7 @@
 name: Common .NET setup and build workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 concurrency:
   # The source folder and solution keep two build calls from one caller workflow from cancelling each other.
@@ -18,10 +18,8 @@ on:
 
       dotnetVersions:
         type: string
-        default: |
-          10.0.x
-          11.0.x
-        description: 'Newline-separated list of .NET SDKs'
+        default: ''
+        description: 'Extra SDKs to install, one per line. Standard builds always include .NET 10 and 11.'
 
       productNamespacePrefix:
         type: string
@@ -46,7 +44,7 @@ on:
       includeMacOS:
         type: boolean
         default: false
-        description: 'Force a macOS build on code changes. The workflow detects Apple targets by default.'
+        description: 'Force a macOS build. macOS is detected automatically by default.'
 
       macosRunner:
         type: string
@@ -126,22 +124,68 @@ on:
 
       enableDetailedTestLogging:
         type: boolean
-        default: true
-        description: 'Enable MTP diagnostic logging (Trace-level .diag files, sync writes, --output Detailed). Default on for hang/crash debuggability.'
+        default: false
+        description: 'Enable MTP diagnostic logging (Trace-level .diag files, sync writes, --output Detailed). Turn on to debug a hang or crash.'
 
       testTimeout:
         type: string
         default: ''
         description: 'Optional global MTP test timeout (format [h|m|s], e.g. "5m"). Empty = no timeout.'
+
       testProjects:
         type: string
         default: ''
         description: 'Optional newline-separated globs, relative to the solution folder, choosing which projects to test (e.g. "tests/**/*.csproj"). A line starting with "!" excludes matches. Empty = every test project in the solution.'
 
-      snykPrComment:
+      runCodeQL:
+        type: boolean
+        default: true
+        description: 'Run CodeQL. Set false only for a second build in the same repository, such as a samples build, so code scanning gets one result per language.'
+
+      analyzeJavaScript:
         type: boolean
         default: false
-        description: 'Save Snyk results for the pull request comment workflow.'
+        description: 'Also run the CodeQL JavaScript/TypeScript analysis.'
+
+      sonarProjectKey:
+        type: string
+        default: ''
+        description: 'SonarCloud project key. Empty = <owner>_<repository>.'
+
+      sonarOrganization:
+        type: string
+        default: ''
+        description: 'SonarCloud organization. Empty = the repository owner.'
+
+      sonarExclusions:
+        type: string
+        default: ''
+        description: 'Comma-separated globs for sonar.exclusions. Empty = flag omitted.'
+
+      sonarCoverageExclusions:
+        type: string
+        default: '**/*Tests/**,**/*Tests.cs,**/Generated/**'
+        description: 'Comma-separated globs for sonar.coverage.exclusions. Empty = flag omitted.'
+
+      sonarCpdExclusions:
+        type: string
+        default: ''
+        description: 'Comma-separated globs for sonar.cpd.exclusions. Empty = flag omitted.'
+
+      sonarTestExclusions:
+        type: string
+        default: ''
+        description: 'Comma-separated globs for sonar.test.exclusions. Empty = flag omitted.'
+
+      sonarIgnoreRules:
+        type: string
+        default: ''
+        description: 'Extra Sonar rule keys to ignore in every C# file, one per line. S8969, S2589 and S3267 are always ignored.'
+
+      sonarExtraBeginArgs:
+        type: string
+        default: ''
+        description: 'Extra arguments for the SonarScanner begin step, such as rule ignores.'
 
     secrets:
       NuGetAPIKey:
@@ -156,50 +200,210 @@ on:
       SNYK_ORG_ID:
         required: false
         description: 'ID of the Snyk Organisation that owns the scan.'
+      SONAR_TOKEN:
+        required: false
+        description: 'SonarCloud token.'
 
 jobs:
+  # Other events have no comparison, so detect-changes reports code changes and scans every project for macOS.
   changes:
+    name: changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the commits to compare
     outputs:
       code: ${{ steps.changes.outputs.code }}
       macos: ${{ steps.changes.outputs.macos }}
-      # Job conditions cannot read secrets. Pass only whether both are present.
+      # Job conditions cannot read secrets. Pass only whether they are present.
       snyk-configured: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
-      snyk-runner: ${{ vars.SNYK_RUNS_ON || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest' || steps.changes.outputs.analysis-runner) || 'ubuntu-latest' }}
+      sonar-configured: ${{ secrets.SONAR_TOKEN != '' }}
+      # WinUI and Uno projects only build and test on Windows.
+      analysis-runner: ${{ ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'ubuntu-latest' }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
       - name: Detect changed areas
         id: changes
         uses: $/.github/actions/detect-changes
         with:
-          detect-macos: 'true'
-          detect-analysis-runner: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' && vars.SNYK_RUNS_ON == '' && !inputs.useUNO && !inputs.installWindowsAppRuntime }}
+          checkout: 'false'
+          detect-analysis-runner: ${{ !inputs.useUNO && !inputs.installWindowsAppRuntime }}
+
+  # Every enabled language runs on every event. A code scanning merge rule waits for each analysis the default branch
+  # has, and a skipped language uploads nothing.
+  codeql:
+    name: CodeQL
+    needs: changes
+    if: ${{ inputs.runCodeQL }}
+    permissions:
+      contents: read # check out the code to analyse
+      security-events: write # upload the CodeQL results
+    uses: $/.github/workflows/workflow-common-codeql.yml
+    with:
+      dotnetVersions: |
+        10.0.x
+        11.0.x
+        ${{ inputs.dotnetVersions }}
+      srcFolder: ${{ inputs.srcFolder }}
+      solutionFile: ${{ inputs.solutionFile }}
+      configuration: ${{ inputs.configuration }}
+      installWorkloads: ${{ inputs.installWorkloads }}
+      csharpRunsOn: ${{ needs.changes.outputs.analysis-runner }}
+      analyzeJavaScript: ${{ inputs.analyzeJavaScript }}
 
   snyk:
     name: Snyk
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'false' && needs.changes.outputs.snyk-configured == 'true' }}
-    uses: ./.github/workflows/workflow-common-snyk.yml
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.code != 'false' && needs.changes.outputs.snyk-configured == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    permissions:
+      contents: read # check out the code to scan
+    uses: $/.github/workflows/workflow-common-snyk.yml
     with:
       srcFolder: ${{ inputs.srcFolder }}
       solutionFile: ${{ inputs.solutionFile }}
+      dotnetVersions: ${{ inputs.dotnetVersions }}
       installWorkloads: ${{ inputs.installWorkloads }}
       snykApi: ${{ vars.SNYK_API }}
       projectFile: ${{ vars.SNYK_PROJECT_FILE }}
       targetFramework: ${{ vars.SNYK_TARGET_FRAMEWORK }}
-      runsOn: ${{ needs.changes.outputs.snyk-runner }}
-      containerOnBuildRunner: ${{ !startsWith(needs.changes.outputs.snyk-runner, 'ubuntu-') }}
-      commentResults: ${{ inputs.snykPrComment }}
+      runsOn: ${{ vars.SNYK_RUNS_ON || needs.changes.outputs.analysis-runner }}
+      commentResults: ${{ github.event_name == 'pull_request' }}
     secrets:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
       SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
 
-  # A change under .github alone skips the build. A skipped job still passes a required check.
+  snyk-comment:
+    name: Snyk pull request comment
+    needs: snyk
+    if: >-
+      ${{ !cancelled() && needs.snyk.result != 'skipped' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      pull-requests: write # post or edit the summary comment
+    uses: $/.github/workflows/workflow-common-snyk-pr-comment.yml
+
+  sonarcloud:
+    name: SonarCloud
+    needs:
+      - changes
+      - collect-coverage
+    # Runs even when only .github changed: SonarCloud also analyses the workflows, and repositories that require its
+    # check would otherwise block a workflow-only pull request. always() lets it still run when tests are off or a
+    # build leg failed and skipped collect-coverage.
+    if: >-
+      ${{ always() && !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.sonar-configured == 'true' }}
+    runs-on: ${{ needs.changes.outputs.analysis-runner }}
+    permissions:
+      contents: read # check out the code to analyse
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET Environment
+        id: environment
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          install-workloads: ${{ inputs.installWorkloads }}
+          minver-tag-prefix: ${{ inputs.minverTagPrefix }}
+          minver-minimum-major-minor: ${{ inputs.minverMinimumMajorMinor }}
+          minver-auto-increment: ${{ inputs.minverAutoIncrement }}
+          minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
+
+      - name: SonarCloud begin
+        id: sonar-begin
+        uses: $/.github/actions/sonarcloud
+        env:
+          # Composite actions cannot declare secret inputs, so the sonarcloud action reads this from env.
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          mode: begin
+          project-key: ${{ inputs.sonarProjectKey || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+          organization: ${{ inputs.sonarOrganization || github.repository_owner }}
+          version: ${{ steps.environment.outputs.version-semver2 }}
+          extra-begin-args: ${{ inputs.sonarExtraBeginArgs }}
+          exclusions: ${{ inputs.sonarExclusions }}
+          coverage-exclusions: ${{ inputs.sonarCoverageExclusions }}
+          cpd-exclusions: ${{ inputs.sonarCpdExclusions }}
+          test-exclusions: ${{ inputs.sonarTestExclusions }}
+          ignore-rules: ${{ inputs.sonarIgnoreRules }}
+          working-directory: ${{ inputs.srcFolder }}
+
+      - name: Build (dotnet)
+        if: inputs.useUNO == false
+        uses: $/.github/actions/dotnet-build
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          create-packages: 'false'
+
+      - name: Build (UNO)
+        if: inputs.useUNO == true
+        uses: $/.github/actions/dotnet-build-uno
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+
+      - name: Download coverage from all operating systems
+        if: needs.collect-coverage.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.mergedCoverageArtifactName }}
+          path: ${{ inputs.srcFolder }}/TestResults/collected
+
+      - name: Install Windows App Runtime
+        if: inputs.performTests == true && needs.collect-coverage.result != 'success' && inputs.installWindowsAppRuntime == true
+        uses: $/.github/actions/windows-app-runtime
+        with:
+          version: ${{ inputs.windowsAppRuntimeVersion }}
+
+      - name: Test
+        if: inputs.performTests == true && needs.collect-coverage.result != 'success'
+        uses: $/.github/actions/dotnet-test
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          enable-detailed-test-logging: 'false'
+          test-timeout: ${{ inputs.testTimeout }}
+          test-projects: ${{ inputs.testProjects }}
+          # Fallback when per-OS coverage could not be collected; the build jobs upload test diagnostics and artifacts.
+          upload-test-artifacts: 'false'
+
+      - name: SonarCloud end
+        # A failed build or test still uploads partial analysis.
+        if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' }}
+        uses: $/.github/actions/sonarcloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          mode: end
+          project-key: ${{ inputs.sonarProjectKey || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+          working-directory: ${{ inputs.srcFolder }}
+
   build-windows:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    name: build-windows
     runs-on: windows-latest
-    env:
-      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
+    permissions:
+      contents: read # check out the code to build
     outputs:
       nbgv: ${{ steps.environment.outputs.nbgv-semver2 }}
     steps:
@@ -207,12 +411,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET Environment
         id: environment
         uses: $/.github/actions/dotnet-environment
         with:
-          dotnet-versions: ${{ inputs.dotnetVersions }}
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
           install-workloads: ${{ inputs.installWorkloads }}
@@ -257,37 +464,39 @@ jobs:
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
 
-  # A skipped matrix job reports no per-OS check, so the steps skip instead and each required check still passes.
+  # Linux always builds. Add macOS when the change affects Apple targets or the caller requests it.
   build-unix:
+    # GitHub appends the matrix value, so the check stays build-unix (ubuntu-latest).
+    name: build-unix
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # check out the code to build
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.code != 'false' && (needs.changes.outputs.macos == 'true' || inputs.includeMacOS) && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
-    env:
-      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
+        os: ${{ fromJSON((needs.changes.outputs.macos == 'true' || inputs.includeMacOS) && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
     steps:
       - name: Checkout
-        if: needs.changes.outputs.code != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Each .NET Apple SDK asks for one Xcode version, and a runner image defaults to whichever Xcode it ships.
       - name: Select Xcode
-        if: needs.changes.outputs.code != 'false' && runner.os == 'macOS' && inputs.xcodeVersion != ''
+        if: runner.os == 'macOS' && inputs.xcodeVersion != ''
         env:
           XCODE_VERSION: ${{ inputs.xcodeVersion }}
         run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
       - name: Setup .NET Environment
-        if: needs.changes.outputs.code != 'false'
-        id: environment
         uses: $/.github/actions/dotnet-environment
         with:
-          dotnet-versions: ${{ inputs.dotnetVersions }}
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
           install-workloads: ${{ inputs.installWorkloads }}
@@ -297,7 +506,6 @@ jobs:
           minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
 
       - name: Build
-        if: needs.changes.outputs.code != 'false'
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
@@ -306,7 +514,7 @@ jobs:
           create-packages: 'false'
 
       - name: Test
-        if: needs.changes.outputs.code != 'false' && inputs.performTests == true
+        if: inputs.performTests == true
         uses: $/.github/actions/dotnet-test
         with:
           configuration: ${{ inputs.configuration }}
@@ -316,60 +524,26 @@ jobs:
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
 
-      - name: Install Snyk for the container scan
-        id: container-snyk
-        if: >-
-          ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.environment.outcome == 'success' &&
-          !startsWith(needs.changes.outputs.snyk-runner, 'ubuntu-') && needs.changes.outputs.snyk-configured == 'true' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-          (vars.SNYK_CONTAINER_DOCKERFILE != '' || hashFiles('Dockerfile') != '') }}
-        continue-on-error: true
-        uses: $/.github/actions/setup-snyk
-
-      - name: Scan the container image (Snyk Container)
-        if: ${{ !cancelled() && steps.container-snyk.outcome == 'success' }}
-        id: container-snyk-scan
-        continue-on-error: true
-        uses: $/.github/actions/scan-snyk
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
-          SNYK_API: ${{ vars.SNYK_API || 'https://api.snyk.io' }}
-          SNYK_REPORT_REF: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name) || '' }}
-          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' && inputs.snykPrComment }}
-        with:
-          mode: container
-          target: ${{ format('./{0}', vars.SNYK_CONTAINER_CONTEXT || '.') }}
-          option: ${{ format('./{0}', vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile') }}
-
-      - name: Save container results for the pull request comment
-        if: ${{ !cancelled() && steps.container-snyk-scan.outcome == 'success' && github.event_name == 'pull_request' && inputs.snykPrComment }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: snyk-pr-report-container
-          path: ${{ runner.temp }}/snyk-pr-report/container.md
-          if-no-files-found: ignore
-          overwrite: true
-
   # Projects that only MSBuild can build, such as Uno.Sdk projects, build and test here so the rest keep the dotnet flow.
   build-msbuild:
-    needs: changes
-    if: ${{ !cancelled() && inputs.msbuildSolutionFile != '' && needs.changes.outputs.code != 'false' }}
+    name: build-msbuild
+    if: ${{ inputs.msbuildSolutionFile != '' }}
     runs-on: windows-latest
-    env:
-      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
+    permissions:
+      contents: read # check out the code to build
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment
         with:
-          dotnet-versions: ${{ inputs.dotnetVersions }}
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.msbuildSolutionFile }}
           install-workloads: ${{ inputs.installWorkloads }}
@@ -397,20 +571,24 @@ jobs:
           artifact-suffix: '-msbuild'
 
   collect-coverage:
+    name: collect-coverage
     permissions:
-      contents: read
-      actions: write   # deletes the per-OS coverage artifacts
+      contents: read # check out the commit Codecov reports on
+      actions: write # delete the per-OS coverage artifacts after the merge
     needs:
       - build-windows
       - build-unix
       - build-msbuild
     if: ${{ !cancelled() && inputs.performTests == true && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' && (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # Fork pull requests get no CODECOV_TOKEN, so only the merge runs for them.
     steps:
-      - name: Checkout (for PR summary context)
+      - name: Checkout for Codecov
+        if: inputs.uploadCodecov && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Download temp coverage artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -437,12 +615,13 @@ jobs:
           path: ./.collect
 
       - name: Setup .NET Environment
+        if: inputs.uploadCodecov && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
       - name: Upload to Codecov
-        if: inputs.uploadCodecov == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
+        if: inputs.uploadCodecov && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
         uses: $/.github/actions/codecov-upload
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

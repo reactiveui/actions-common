@@ -1,7 +1,7 @@
 name: Common benchmarks workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 concurrency:
   group: common-benchmarks-${{ github.workflow }}-${{ github.ref }}
@@ -99,13 +99,14 @@ on:
 
 jobs:
   benchmark:
+    name: benchmark
+    permissions:
+      contents: read # check out the code
     runs-on: ${{ inputs.runsOn }}
     timeout-minutes: ${{ inputs.timeoutMinutes }}
-
+    # Every dotnet step reads this. Every build-server connect attempt waits out a timeout, and a lingering server
+    # competes with the measurement.
     env:
-      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
-
-      # Every build-server connect attempt waits out a timeout, and a lingering server competes with the measurement.
       DOTNET_CLI_USE_MSBUILD_SERVER: 0
 
     steps:
@@ -114,6 +115,7 @@ jobs:
         with:
           ref: ${{ inputs.revision }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment

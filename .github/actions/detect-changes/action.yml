@@ -1,10 +1,13 @@
 name: Detect Changes
-description: Report changes to workflows, code and projects that use Apple targets.
+description: Report whether code or workflows changed, whether the change needs a macOS runner, and which runner suits a full analysis.
 
 inputs:
+  checkout:
+    description: Check out the caller repository. Set false when it is already checked out with at least two commits.
+    default: 'true'
   detect-macos:
     description: Check whether the changes need a macOS runner.
-    default: 'false'
+    default: 'true'
   detect-analysis-runner:
     description: Choose a runner for analysis of the entire checkout, not only the changed projects.
     default: 'false'
@@ -27,9 +30,11 @@ runs:
   using: composite
   steps:
     - name: Checkout
+      if: inputs.checkout == 'true'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         fetch-depth: 2
+        persist-credentials: false
 
     - name: Setup .NET Environment
       uses: $/.github/actions/dotnet-environment

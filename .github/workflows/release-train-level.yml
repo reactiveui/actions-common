@@ -28,12 +28,13 @@ on:
         required: true
         description: 'Private key (.pem contents) of that GitHub App.'
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 jobs:
   release:
     name: ${{ matrix.repository.name }}
+    permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     # A cancelled release can leave packages half published, so a failure never cancels the other repositories in the level.

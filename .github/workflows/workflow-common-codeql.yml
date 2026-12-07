@@ -1,12 +1,11 @@
 name: Common CodeQL Analysis
 
-permissions:
-  contents: read
-  packages: read
-  actions: read
+# Each job grants only what it uses.
+permissions: {}
 
 concurrency:
-  group: common-codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  # The source folder and solution keep two build calls from one caller workflow from cancelling each other.
+  group: common-codeql-${{ github.workflow }}-${{ inputs.srcFolder }}-${{ inputs.solutionFile }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') }}
 
 on:
@@ -64,21 +63,18 @@ jobs:
   # analysis the default branch has, and a skipped job uploads none, so skipping by changed files blocks the merge.
   analyze-csharp:
     permissions:
-      security-events: write
-      contents: read
-      packages: read
-      actions: read
+      contents: read # check out the code to analyse
+      security-events: write # upload the CodeQL results
     name: Analyze C#
     if: ${{ inputs.analyzeCSharp }}
     runs-on: ${{ inputs.csharpRunsOn }}
-    env:
-      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Setup .NET Environment
       uses: $/.github/actions/dotnet-environment
@@ -110,10 +106,8 @@ jobs:
 
   analyze-actions:
     permissions:
-      security-events: write
-      contents: read
-      packages: read
-      actions: read
+      contents: read # check out the code to analyse
+      security-events: write # upload the CodeQL results
     name: Analyze GitHub Actions
     if: ${{ inputs.analyzeActions }}
     runs-on: ubuntu-latest
@@ -121,6 +115,8 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
 
     - name: Initialize CodeQL
       uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
@@ -135,10 +131,8 @@ jobs:
 
   analyze-javascript:
     permissions:
-      security-events: write
-      contents: read
-      packages: read
-      actions: read
+      contents: read # check out the code to analyse
+      security-events: write # upload the CodeQL results
     name: Analyze JavaScript
     if: ${{ inputs.analyzeJavaScript }}
     runs-on: ubuntu-latest
@@ -146,6 +140,8 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
 
     - name: Initialize CodeQL
       uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4

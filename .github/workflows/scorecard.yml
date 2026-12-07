@@ -14,7 +14,7 @@ cache-mode: none
 jobs:
   analysis:
     permissions:
-      contents: read
-      id-token: write
-      security-events: write
+      contents: read # check out the repository Scorecard reviews
+      id-token: write # publish the result to the OpenSSF Scorecard API
+      security-events: write # upload the SARIF report to code scanning
     uses: $/.github/workflows/workflow-common-scorecard.yml

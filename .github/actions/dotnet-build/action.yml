@@ -1,5 +1,5 @@
 name: .NET Build
-description: Standard dotnet CLI restore, build, and optional pack
+description: Restore, build and optionally pack a .NET solution or project with the dotnet CLI.
 
 inputs:
   configuration:
@@ -11,41 +11,33 @@ inputs:
     required: false
     default: 'src'
   solution-file:
-    description: 'Solution file relative to src-folder'
+    description: 'Solution or project file relative to src-folder'
     required: false
     default: ''
+  restore-only:
+    description: 'Restore dependencies without building or packing'
+    required: false
+    default: 'false'
   create-packages:
     description: 'Run dotnet pack after build'
     required: false
     default: 'false'
+  package-output:
+    description: 'Optional package output folder relative to the workspace'
+    required: false
+    default: ''
 
 runs:
   using: composite
   steps:
-    # SOLUTION_FILE stays unquoted so an empty value passes no argument.
-    # Restore in the build configuration: a package reference can depend on it, as Uno.Sdk's DevServer does on
-    # Optimize, and a Debug restore followed by a Release build imports the wrong package targets.
-    - name: Restore NuGet packages
+    - name: Restore, build and optionally pack
       shell: bash
+      working-directory: ${{ runner.temp }}
       env:
+        SRC_FOLDER: ${{ inputs.src-folder }}
         CONFIGURATION: ${{ inputs.configuration }}
         SOLUTION_FILE: ${{ inputs.solution-file }}
-      run: dotnet restore -p:Configuration="$CONFIGURATION" $SOLUTION_FILE
-      working-directory: ${{ inputs.src-folder }}
-
-    - name: Build solution with dotnet CLI
-      shell: bash
-      env:
-        CONFIGURATION: ${{ inputs.configuration }}
-        SOLUTION_FILE: ${{ inputs.solution-file }}
-      run: dotnet build --no-restore --configuration "$CONFIGURATION" $SOLUTION_FILE
-      working-directory: ${{ inputs.src-folder }}
-
-    - name: Pack NuGet packages
-      if: inputs.create-packages == 'true'
-      shell: bash
-      env:
-        CONFIGURATION: ${{ inputs.configuration }}
-        SOLUTION_FILE: ${{ inputs.solution-file }}
-      run: dotnet pack --no-restore --configuration "$CONFIGURATION" $SOLUTION_FILE --m:1
-      working-directory: ${{ inputs.src-folder }}
+        RESTORE_ONLY: ${{ inputs.restore-only }}
+        CREATE_PACKAGES: ${{ inputs.create-packages }}
+        PACKAGE_OUTPUT: ${{ inputs.package-output }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/dotnet-build.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$CONFIGURATION" "$RESTORE_ONLY" "$CREATE_PACKAGES" "$PACKAGE_OUTPUT"

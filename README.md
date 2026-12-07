@@ -38,14 +38,22 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: reactiveui/actions-common/.github/workflows/workflow-common-setup-and-build.yml@f30ba77a1c78d024e3b4aea4e9df79b297996a9c # main
+      pull-requests: write
+      security-events: write
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-setup-and-build.yml@<sha> # main
     with:
       installWorkloads: true
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+      SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 ```
 
-Grant the permissions listed at the top of the workflow file. Each input has a `description` in the file.
+The build job needs every permission in the example, and nothing more. Each job inside the workflow takes only the
+part it uses. `contents: read` checks out the code, `actions: write` deletes the per-OS coverage artifacts,
+`pull-requests: write` posts the Snyk comment and `security-events: write` uploads the CodeQL results. Each input
+has a `description` in the file.
 
 ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main/.github/workflows/ci-build.yml)
 is a working example.
@@ -62,37 +70,31 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 
 | Workflow | What it does |
 |---|---|
-| `workflow-common-setup-and-build.yml` | Builds and tests on Windows and Linux, then uploads coverage to Codecov. Adds macOS when changed projects use Apple targets or packages. |
+| `workflow-common-setup-and-build.yml` | The standard CI. Builds and tests on Windows and Linux, adds macOS when changed projects use Apple targets or packages, uploads coverage to Codecov, and runs CodeQL, Snyk and SonarCloud. |
 | `workflow-common-release.yml` | Chooses the release version, builds and packs, then signs the packages with SafeSign. |
 | `workflow-common-release-unsigned.yml` | Builds and packs without signing. |
 | `workflow-common-create-release.yml` | Creates the GitHub release and its tag, with release notes and the packages attached. |
 | `workflow-common-publish-github-packages.yml` | Pushes packages to GitHub Packages. |
-| `workflow-common-sonarcloud.yml` | Builds and tests on one selected runner, then submits one SonarCloud analysis. |
 | `workflow-common-snyk.yml` | Runs Snyk Open Source, Code, Secrets, IaC and Container scans where configured. |
 | `workflow-common-snyk-pr-comment.yml` | Posts or updates one Snyk summary comment on each same-repository pull request. |
 | `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard on the default branch, publishes the result and uploads the SARIF report to code scanning. The caller grants `contents: read`, `id-token: write` and `security-events: write`. |
-| `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. |
+| `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. The standard CI calls it. |
 | `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows, Linux and macOS and runs it. |
 | `workflow-common-benchmarks.yml` | Runs [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet) projects and writes the results to the run summary. |
 | `workflow-common-benchmarks-ab.yml` | Benchmarks two commits on one runner and marks each benchmark faster, slower or unresolved. |
 
-The build, Snyk, SonarCloud and AOT workflows skip work a change cannot affect. A push or pull request that only
-changes `.github` skips the build, tests, Snyk and SonarCloud. Skipped jobs still pass required checks.
-
-CodeQL runs every enabled language on every push and pull request. A code scanning merge rule waits for each analysis
-the default branch has, and a skipped language uploads nothing, so it would block the merge.
+The standard CI builds, tests, uploads coverage to Codecov and runs CodeQL on every push and pull request, whatever
+the change touched. Codecov and code scanning merge rules wait for a result on every commit, and a skipped job
+uploads nothing. Snyk skips a change that only touches `.github`. The AOT workflow skips work a change cannot affect.
 
 ## Snyk and SonarCloud scans
 
-The shared build workflow runs Snyk when the caller passes both `SNYK_TOKEN` and `SNYK_ORG_ID` as secrets.
-Pass them in the existing build job. You do not need an Actions variable for the Organisation ID or another workflow.
+The standard CI runs Snyk when the caller passes both `SNYK_TOKEN` and `SNYK_ORG_ID`, and SonarCloud when it passes
+`SONAR_TOKEN`. Pass them in the build job, as the example under [Calling a workflow](#calling-a-workflow) shows.
 
-```yaml
-secrets:
-  CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-  SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-  SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
-```
+SonarCloud waits for the Windows, Linux and macOS test runs and imports their merged coverage. It runs the tests
+itself only when that coverage is missing. The project key defaults to `<owner>_<repository>` and the organization to
+the repository owner. Set `sonarProjectKey` and `sonarOrganization` to change them.
 
 Snyk Open Source installs .NET 11 and uses the build's workload setting. It scans detected manifests under the source folder.
 To scan one project, set `SNYK_PROJECT_FILE` to its path relative to that folder. To scan a specific target,
@@ -108,40 +110,33 @@ the branch name. The token needs permission to create or update Snyk Projects. C
 | Snyk Code | Scans the repository by default. Set `SNYK_CODE_ENABLED` to `false` if Code is not enabled in your Snyk Organisation. |
 | Snyk Secrets | Set `SNYK_SECRETS_ENABLED` to `true` once Secrets is enabled in your Snyk Organisation. |
 | Snyk IaC | Runs when the checkout contains Terraform files. Set `SNYK_IAC_PATH` to scan a file or directory such as `infra` or `deploy/kubernetes` instead. |
-| Snyk Container | Builds and scans the image from a root `Dockerfile`. Set `SNYK_CONTAINER_DOCKERFILE` for a different Dockerfile or `SNYK_CONTAINER_CONTEXT` for a build context other than the repository root. If Snyk runs on Windows or macOS, the shared build runs the container scan in its existing Ubuntu job. |
+| Snyk Container | Builds and scans the image from a root `Dockerfile`. Set `SNYK_CONTAINER_DOCKERFILE` for a different Dockerfile or `SNYK_CONTAINER_CONTEXT` for a build context other than the repository root. |
+
+The scans run as three parallel jobs. Snyk Open Source restores the solution on the runner that matches its
+target platforms. Snyk Code runs on Ubuntu. Snyk Secrets, IaC and Container share one Ubuntu job, because building a
+container image needs Linux.
 
 All Snyk scans skip fork pull requests. Set `SNYK_API` only if your Snyk instance has a different API host.
 
-To post the scan summary on a pull request, set `snykPrComment: true` in the build job's `with:` block. Then add this job
-to the same workflow, using the same `actions-common` SHA as the build job:
-
-```yaml
-  snyk-comment:
-    needs: build
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    permissions:
-      pull-requests: write
-    uses: reactiveui/actions-common/.github/workflows/workflow-common-snyk-pr-comment.yml@<sha> # main
-```
-
-Each scan has a collapsible section with its status and a findings table. The Secrets section shows only a count.
+Each same-repository pull request gets one Snyk summary comment as soon as the scans finish, without waiting for the
+build or tests. Each scan has a collapsible section with its status and a findings table. The Secrets section shows only a count.
 The comment uses the current pull request commit and updates in place. It does not change Snyk dashboard publishing.
 
-Snyk Open Source and SonarCloud choose one runner by reading the checkout's project and build declarations. Apple targets use
-macOS, Windows targets use Windows, and other projects use Ubuntu. Set `SNYK_RUNS_ON` or the SonarCloud
-`runsOn` input to override that choice. SonarCloud runs the build, tests and upload on the same runner.
+CodeQL, Snyk Open Source and SonarCloud choose one runner by reading the checkout's project and build declarations.
+Apple targets use macOS, Windows targets use Windows, and other projects use Ubuntu. Uno and WinUI builds use Windows.
+Set `SNYK_RUNS_ON` to choose Snyk's runner yourself.
 
 ## Composite actions
 
 | Action | What it does |
 |---|---|
-| `dotnet-environment` | Installs the .NET 8 to 11 SDKs, adds Windows Defender exclusions, restores workloads and sets the version. Set `stamp-version: 'false'` in a job that has no checkout. |
+| `dotnet-environment` | Installs .NET 11 and any extra SDKs in `dotnet-versions`, adds Windows Defender exclusions, restores workloads and sets the version. Set `stamp-version: 'false'` in a job that has no checkout. |
 | `dotnet-build` | Restores and builds with the .NET CLI. |
 | `dotnet-build-uno` | Restores, builds and packs an Uno solution with MSBuild. |
-| `dotnet-test` | Runs the tests on [Microsoft Testing Platform](https://learn.microsoft.com/en-us/dotnet/core/testing/microsoft-testing-platform-intro) and uploads coverage and diagnostic logs. `test-projects` (`testProjects` on the build and SonarCloud workflows) takes globs that narrow the run to matching projects, with `!` lines to exclude. |
+| `dotnet-test` | Runs the tests on [Microsoft Testing Platform](https://learn.microsoft.com/en-us/dotnet/core/testing/microsoft-testing-platform-intro) and uploads coverage and diagnostic logs. `test-projects` (`testProjects` on the build workflow) takes globs that narrow the run to matching projects, with `!` lines to exclude. |
 | `minver` | Reads the version from git tags and exports it for the build. |
 | `compute-version-and-tag` | Works out the next release version from the latest release tag. |
-| `sonarcloud` | Starts a SonarCloud scan before the build and finishes it after the tests. |
+| `sonarcloud` | Starts a SonarCloud scan before the build and finishes it after the tests. The end step maps coverage paths from other runners onto the checkout. |
 | `certum-sign` | Signs `.nupkg` files with the SafeSign tool and verifies them. |
 | `dotnet-benchmarks` | Checks out a commit and runs benchmark projects for the A/B workflow. |
 | `detect-changes` | Reports changes to workflows and code. It can also detect Apple changes or choose a runner for a full scan. |
@@ -376,7 +371,8 @@ packages from scratch. So no workflow here caches NuGet packages or workloads.
 Each operating system uploads its coverage as a temporary artifact. The collect job merges the three into one
 artifact with [`actions/upload-artifact/merge`](https://github.com/actions/upload-artifact/blob/main/merge/README.md)
 and deletes the temporary ones. It then uploads the merged coverage
-to Codecov.
+to Codecov. SonarCloud downloads the same merged artifact and rewrites each runner's file paths to its own checkout,
+so its coverage also covers code that only one operating system runs.
 
 ## WinUI tests
 

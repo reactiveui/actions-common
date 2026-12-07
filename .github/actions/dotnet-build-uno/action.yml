@@ -1,5 +1,5 @@
 name: .NET Build (UNO)
-description: UNO/msbuild variant build and pack (Windows only)
+description: Restore, build and pack an Uno or other MSBuild-only solution with MSBuild on Windows.
 
 inputs:
   configuration:

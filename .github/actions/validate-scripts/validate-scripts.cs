@@ -18,53 +18,9 @@ var cancellationToken = timeout.Token;
 
 var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
 
-if (args is ["changes", var eventName, var before])
-{
-    var changed = true;
-    var baseline = eventName switch
-    {
-        "pull_request" => "HEAD^1",
-        "push" when before.Trim('0') is not "" => before,
-        _ => null,
-    };
-
-    if (baseline is not null)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = workspace, RedirectStandardOutput = true, RedirectStandardError = true, };
-        foreach (var argument in new[] { "diff", "--name-only", "--no-renames", baseline, "HEAD" })
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        var result = await Process.RunAndCaptureTextAsync(start, cancellationToken);
-
-        // A missing baseline validates everything rather than skipping a check.
-        if (result.ExitStatus.ExitCode is 0)
-        {
-            changed = false;
-            foreach (var path in result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                changed |= path.EndsWith(".cs", StringComparison.Ordinal)
-                    || path.EndsWith(".props", StringComparison.Ordinal)
-                    || path.EndsWith(".targets", StringComparison.Ordinal)
-                    || path.EndsWith("/action.yml", StringComparison.Ordinal)
-                    || path is ".editorconfig" or "global.json" or "NuGet.Config" or "nuget.config"
-                        or ".github/workflows/validate-scripts.yml";
-            }
-        }
-    }
-
-    await File.AppendAllTextAsync(
-        GetEnvironmentVariable("GITHUB_OUTPUT")!,
-        $"scripts={(changed ? "true" : "false")}\n",
-        cancellationToken);
-    Console.WriteLine($"Script validation required: {changed}.");
-    return 0;
-}
-
 if (args is not ["build"])
 {
-    Console.WriteLine("::error::Expected build, or changes followed by the event name and before commit.");
+    Console.WriteLine("::error::Expected build.");
     return UsageError;
 }
 

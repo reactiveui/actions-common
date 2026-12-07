@@ -1,5 +1,5 @@
 name: MinVer
-description: Install the minver-cli dotnet global tool and stamp MINVER_* cloud variables and step outputs for the current commit. Mirrors the output shape of the nbgv action so callers can swap between them by changing one input.
+description: Install minver-cli in its own tool folder and stamp MINVER_* variables and step outputs for the current commit, in the same shape as the nbgv action.
 
 inputs:
   tag-prefix:
@@ -63,9 +63,8 @@ runs:
       if: inputs.version-override == ''
       shell: bash
       # `tool update` installs when missing and upgrades otherwise.
-      run: |
-        echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
-        dotnet tool update --global minver-cli
+      # The tool stays in a folder of its own, so later steps keep their PATH.
+      run: dotnet tool update --tool-path "$RUNNER_TEMP/dotnet-tools" minver-cli
 
     - name: Compute MinVer version and export MINVER_* + GITHUB_OUTPUT
       id: outputs

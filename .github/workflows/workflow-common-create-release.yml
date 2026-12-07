@@ -1,7 +1,7 @@
 name: Common GitHub release creation workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 on:
   workflow_call:
@@ -48,8 +48,9 @@ on:
 
 jobs:
   create-release:
+    name: create-release
     permissions:
-      contents: write
+      contents: write # create the GitHub release and its tag
     runs-on: ubuntu-latest
     steps:
       - name: Download packages

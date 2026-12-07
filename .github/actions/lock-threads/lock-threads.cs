@@ -4,7 +4,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #:property TargetFramework=net11.0
-#:package Refit@17.1.0
+#:package Refit
 
 using System.Globalization;
 using Actions.Common.GitHub;
@@ -72,6 +72,6 @@ foreach (var item in results.Items)
     }
 
     await api.LockAsync(repository, number, new(lockReason), cancellationToken);
-    Console.WriteLine(FormattableString.Invariant($"Locked {kind} #{number}."));
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Locked {kind} #{number}."));
     await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
 }

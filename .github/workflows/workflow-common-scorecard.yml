@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read
-      id-token: write
-      security-events: write
+      contents: read # check out the repository Scorecard reviews
+      id-token: write # publish the result to the OpenSSF Scorecard API
+      security-events: write # upload the SARIF report to code scanning
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

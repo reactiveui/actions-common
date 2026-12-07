@@ -1,12 +1,12 @@
 #!/usr/bin/env -S dotnet run --file
+#:property TargetFramework=net11.0
+#:property PublishAot=false
+#:package Microsoft.Build
+#:package Microsoft.Extensions.FileSystemGlobbing
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
-
-#:property TargetFramework=net11.0
-#:property PublishAot=false
-#:package Microsoft.Build@18.12.2
-#:package Microsoft.Extensions.FileSystemGlobbing@11.0.0
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -18,7 +18,6 @@ using Microsoft.Build.Exceptions;
 using Microsoft.Extensions.FileSystemGlobbing;
 using static System.Environment;
 
-// Portions copyright (c) Glenn Watson and Contributors, licensed under the MIT license.
 return await Program.RunAsync(args).ConfigureAwait(false);
 
 /// <summary>Classifies changes between the event's baseline and the checked-out commit.</summary>
@@ -616,6 +615,7 @@ internal static partial class Program
     /// <summary>Checks for Windows-specific framework or platform declarations.</summary>
     /// <param name="value">The declared target list.</param>
     /// <returns>Whether the list includes a Windows target.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool HasWindowsTarget(string value) =>
         Array.Exists(
             value.Split(';', StringSplitOptions.TrimEntries),
@@ -626,6 +626,7 @@ internal static partial class Program
     /// <summary>Recognizes packages that need the Windows App SDK.</summary>
     /// <param name="value">The package reference or alias.</param>
     /// <returns>Whether the package uses the Windows App SDK.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool HasWindowsPackageName(string value) =>
         value.StartsWith("Microsoft.WindowsAppSDK", StringComparison.OrdinalIgnoreCase);
 
@@ -656,7 +657,7 @@ internal static partial class Program
             return null;
         }
 
-        var separator = path.LastIndexOf('/');
+        var separator = path.LastIndexOf('/', StringComparison.Ordinal);
         return separator >= 0 ? path[..separator] : string.Empty;
     }
 
@@ -683,6 +684,7 @@ internal static partial class Program
         private readonly Dictionary<string, ProjectRootElement> _files = [with(StringComparer.Ordinal)];
 
         /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Dispose() => _projects.Dispose();
 
         /// <summary>Reads a project or build file through the MSBuild project model.</summary>

@@ -25,9 +25,10 @@ permissions: {}
 
 jobs:
   lock:
+    name: lock
     permissions:
-      issues: write
-      pull-requests: write
+      issues: write # lock inactive issues
+      pull-requests: write # lock inactive pull requests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

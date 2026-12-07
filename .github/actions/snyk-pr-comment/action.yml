@@ -10,4 +10,4 @@ runs:
       env:
         SNYK_PR_NUMBER: ${{ github.event.pull_request.number }}
         SNYK_PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/snyk-pr-comment.cs" "-p:ActionSharedSources=$GITHUB_ACTION_PATH/../../../scripts/github/*.cs"
+      run: dotnet run --file "$GITHUB_ACTION_PATH/snyk-pr-comment.cs"

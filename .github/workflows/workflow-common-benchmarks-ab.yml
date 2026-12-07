@@ -1,7 +1,7 @@
 name: Common A/B benchmarks workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 on:
   workflow_call:
@@ -40,6 +40,9 @@ on:
 
 jobs:
   benchmark:
+    name: benchmark
+    permissions:
+      contents: read # check out the code
     runs-on: windows-latest
     timeout-minutes: 360
 

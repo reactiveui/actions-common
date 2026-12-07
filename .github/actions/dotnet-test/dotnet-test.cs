@@ -1,9 +1,9 @@
-#!/usr/bin/env dotnet run
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-#:package Microsoft.Extensions.FileSystemGlobbing@11.0.0
+#:package Microsoft.Extensions.FileSystemGlobbing
+
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -33,20 +33,21 @@ internal static partial class Program
     private static readonly EnumerationOptions SolutionSearch = new() { AttributesToSkip = 0 };
 
     /// <summary>Runs dotnet test over the solution or the chosen projects.</summary>
-    /// <param name="args">The source folder, solution file, configuration, detailed logging flag, test timeout and
-    /// test project globs.</param>
+    /// <param name="args">The source folder, solution file, configuration, detailed logging flag, test timeout, test project globs and crash dump flag.</param>
     /// <returns>The process exit code.</returns>
     internal static int Run(string[] args)
     {
-        if (args is not [var srcFolder, var solutionFile, var configuration, var detailedLogging,
-            var testTimeout, var testProjects])
+        if (args is not [var srcFolder, var solutionFile, var configuration, var detailedLogging, var testTimeout, var testProjects, var collectCrashDumps])
         {
-            Console.WriteLine(
-                "::error::Expected source folder, solution, configuration, logging, timeout, and test projects.");
+            Console.WriteLine("::error::Expected the source folder, solution file, configuration, detailed logging, test timeout, test projects and crash dump arguments.");
             return UsageError;
         }
 
-        Directory.SetCurrentDirectory(Path.Combine(GetEnvironmentVariable("GITHUB_WORKSPACE")!, srcFolder));
+        if (!TryEnterWorkspaceFolder(srcFolder))
+        {
+            return UsageError;
+        }
+
         if (!File.Exists("testconfig.json"))
         {
             Console.WriteLine(
@@ -57,13 +58,13 @@ internal static partial class Program
 
         var solutionPath = solutionFile is not "" ? solutionFile : FindSolution();
         string[] solution = solutionPath is null ? [] : [SolutionOption, solutionPath];
+
         var patterns = testProjects.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (patterns is not [])
         {
             if (solutionPath is null)
             {
-                Console.WriteLine(
-                    "::error::test-projects needs a solution to choose projects from; set solution-file.");
+                Console.WriteLine("::error::test-projects needs a solution to choose projects from; set solution-file.");
                 return Failure;
             }
 
@@ -75,17 +76,32 @@ internal static partial class Program
             solution = [SolutionOption, filterPath];
         }
 
-        // --verbosity is VSTest-only and ignored by MTP. Synchronous writes keep the log when the runner kills a hung
-        // test.
-        string[] diagnostics = detailedLogging is "true" ? ["--diagnostic", "--diagnostic-verbosity", "Trace",
-            "--diagnostic-synchronous-write", "--log-level", "Trace", "--output", "Detailed"] : [];
-        string[] timeout = testTimeout is "" ? [] : ["--timeout", testTimeout];
+        var options = RunOptions(detailedLogging, testTimeout, collectCrashDumps);
 
         // No --results-directory: parallel test hosts sharing one directory collide on log_<ts>.diag names.
         return Process.Run(
             "dotnet",
-            ["test", .. solution, "--no-build", "--configuration", configuration,
-                .. diagnostics, .. timeout, "--coverage", "--coverage-output-format", "cobertura"]).ExitCode;
+            ["test", .. solution, "--no-build", "--configuration", configuration, .. options, "--coverage", "--coverage-output-format", "cobertura"]).ExitCode;
+    }
+
+    /// <summary>Chooses the optional test run arguments.</summary>
+    /// <param name="detailedLogging">"true" to write diagnostic logs.</param>
+    /// <param name="testTimeout">The global test timeout, or empty for none.</param>
+    /// <param name="collectCrashDumps">"true" to write a dump when a test host crashes.</param>
+    /// <returns>The arguments.</returns>
+    private static string[] RunOptions(string detailedLogging, string testTimeout, string collectCrashDumps)
+    {
+        // --verbosity is VSTest-only and ignored by MTP. Synchronous writes keep the log when the runner kills a hung test.
+        string[] diagnostics = detailedLogging is "true"
+            ? ["--diagnostic", "--diagnostic-verbosity", "Trace", "--diagnostic-synchronous-write", "--log-level", "Trace", "--output", "Detailed"]
+            : [];
+
+        string[] timeout = testTimeout is "" ? [] : ["--timeout", testTimeout];
+
+        // A mini dump keeps the artifact small and still holds the stacks of the thread that crashed.
+        string[] crashDumps = collectCrashDumps is "true" ? ["--crashdump", "--crashdump-type", "Mini"] : [];
+
+        return [.. diagnostics, .. timeout, .. crashDumps];
     }
 
     /// <summary>Writes a solution filter holding the solution's projects that match the globs.</summary>
@@ -111,17 +127,14 @@ internal static partial class Program
 
         if (projects is [])
         {
-            Console.WriteLine(
-                $"::error::No project in {baseSolution} matches test-projects: {string.Join(", ", patterns)}");
+            Console.WriteLine($"::error::No project in {baseSolution} matches test-projects: {string.Join(", ", patterns)}");
             return null;
         }
 
-        // A solution filter keeps dotnet test running the chosen projects in parallel, as it does for the whole
-        // solution.
+        // A solution filter keeps dotnet test running the chosen projects in parallel, as it does for the whole solution.
         var filterPath = Path.Combine(root, "ci-test-projects.slnf");
-        var filter = new SolutionFilter(new(Path.GetFileName(baseSolution), [.. projects]));
-        var content = JsonSerializer.SerializeToUtf8Bytes(filter, SolutionFilterContext.Default.SolutionFilter);
-        File.WriteAllBytes(filterPath, content);
+        File.WriteAllBytes(filterPath, JsonSerializer.SerializeToUtf8Bytes(new(new(Path.GetFileName(baseSolution), [.. projects])), SolutionFilterContext.Default.SolutionFilter));
+
         Console.WriteLine($"Testing {projects.Count} project(s) matching test-projects:");
         foreach (var project in projects)
         {
@@ -139,7 +152,7 @@ internal static partial class Program
         Matcher matcher = new(StringComparison.OrdinalIgnoreCase);
         foreach (var pattern in patterns)
         {
-            _ = pattern.StartsWith('!') ? matcher.AddExclude(pattern[1..]) : matcher.AddInclude(pattern);
+            _ = pattern.StartsWith('!', StringComparison.Ordinal) ? matcher.AddExclude(pattern[1..]) : matcher.AddInclude(pattern);
         }
 
         return matcher;
@@ -154,9 +167,7 @@ internal static partial class Program
         IReadOnlyList<string>? filtered = null;
         if (solutionPath.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase))
         {
-            var filter = JsonSerializer.Deserialize(
-                File.ReadAllBytes(solutionPath),
-                SolutionFilterContext.Default.SolutionFilter)!;
+            var filter = JsonSerializer.Deserialize(File.ReadAllBytes(solutionPath), SolutionFilterContext.Default.SolutionFilter)!;
             filtered = filter.Solution.Projects;
             solutionPath = Path.Combine(Path.GetDirectoryName(solutionPath) ?? string.Empty, filter.Solution.Path);
         }
@@ -223,9 +234,26 @@ internal static partial class Program
 
     /// <summary>Matches a project line in a .sln file, capturing the project path.</summary>
     /// <returns>The regular expression.</returns>
-    [GeneratedRegex("^Project\\(\"[^\"]*\"\\)\\s*=\\s*\"[^\"]*\",\\s*\"([^\"]+\\.[a-z]+proj)\"", RegexOptions.Multiline
-    | RegexOptions.IgnoreCase)]
+    [GeneratedRegex("^Project\\(\"[^\"]*\"\\)\\s*=\\s*\"[^\"]*\",\\s*\"([^\"]+\\.[a-z]+proj)\"", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
     private static partial Regex SlnProject();
+
+    /// <summary>Makes a folder inside the workspace the current directory.</summary>
+    /// <param name="relative">The folder, relative to GITHUB_WORKSPACE.</param>
+    /// <returns>Whether the folder is inside the workspace.</returns>
+    private static bool TryEnterWorkspaceFolder(string relative)
+    {
+        var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
+        var folder = Path.GetFullPath(relative, workspace);
+        var inside = Path.GetRelativePath(workspace, folder);
+        if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
+        {
+            Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
+            return false;
+        }
+
+        Directory.SetCurrentDirectory(folder);
+        return true;
+    }
 
     /// <summary>Source-generated JSON metadata for solution filters.</summary>
     [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
@@ -239,7 +267,5 @@ internal static partial class Program
     /// <summary>The solution section of a solution filter.</summary>
     /// <param name="Path">The base solution, relative to the filter.</param>
     /// <param name="Projects">The kept projects, relative to the base solution.</param>
-    private sealed record SolutionFilterSolution(
-        [property: JsonRequired] string Path,
-        [property: JsonRequired] string[] Projects);
+    private sealed record SolutionFilterSolution([property: JsonRequired] string Path, [property: JsonRequired] string[] Projects);
 }

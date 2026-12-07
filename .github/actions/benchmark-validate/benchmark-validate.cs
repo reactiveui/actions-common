@@ -76,7 +76,7 @@ internal static partial class Program
         var rows = 0;
         foreach (var line in File.ReadLines(report))
         {
-            if (line.StartsWith('|') && HasNotAvailableCell(line))
+            if (line.StartsWith('|', StringComparison.Ordinal) && HasNotAvailableCell(line))
             {
                 rows++;
             }

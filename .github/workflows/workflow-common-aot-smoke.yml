@@ -1,7 +1,7 @@
 name: Common Native AOT smoke workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 concurrency:
   # The project file keeps two smoke calls from one caller workflow from cancelling each other.
@@ -45,7 +45,10 @@ on:
 
 jobs:
   changes:
+    name: changes
     if: github.event_name == 'push' || github.event_name == 'pull_request'
+    permissions:
+      contents: read # check out the commits to compare
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.changes.outputs.code }}
@@ -58,6 +61,8 @@ jobs:
     name: aot-smoke (${{ matrix.rid }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    permissions:
+      contents: read # check out the code
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -69,13 +74,12 @@ jobs:
             rid: linux-x64
           - os: macos-latest
             rid: osx-arm64
-    env:
-      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment

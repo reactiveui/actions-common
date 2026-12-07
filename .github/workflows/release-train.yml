@@ -106,8 +106,8 @@ on:
         description: 'JSON list with the result of every planned repository.'
         value: ${{ jobs.summary.outputs.results }}
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 concurrency:
   group: release-train
@@ -116,6 +116,8 @@ concurrency:
 jobs:
   plan:
     name: Plan
+    permissions:
+      contents: read # check out the code
     runs-on: ubuntu-latest
     outputs:
       depth: ${{ steps.plan.outputs.depth }}
@@ -134,6 +136,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment
@@ -161,7 +165,8 @@ jobs:
     name: Level 0
     needs: plan
     if: ${{ !inputs.dryRun }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 0
       repositories: ${{ needs.plan.outputs.level0 }}
@@ -174,7 +179,8 @@ jobs:
     name: Level 1
     needs: [plan, level-0]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 1 && (needs.level-0.result == 'success' || (inputs.onFailure == 'continue' && needs.level-0.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 1
       repositories: ${{ needs.plan.outputs.level1 }}
@@ -187,7 +193,8 @@ jobs:
     name: Level 2
     needs: [plan, level-1]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 2 && (needs.level-1.result == 'success' || (inputs.onFailure == 'continue' && needs.level-1.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 2
       repositories: ${{ needs.plan.outputs.level2 }}
@@ -200,7 +207,8 @@ jobs:
     name: Level 3
     needs: [plan, level-2]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 3 && (needs.level-2.result == 'success' || (inputs.onFailure == 'continue' && needs.level-2.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 3
       repositories: ${{ needs.plan.outputs.level3 }}
@@ -213,7 +221,8 @@ jobs:
     name: Level 4
     needs: [plan, level-3]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 4 && (needs.level-3.result == 'success' || (inputs.onFailure == 'continue' && needs.level-3.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 4
       repositories: ${{ needs.plan.outputs.level4 }}
@@ -226,7 +235,8 @@ jobs:
     name: Level 5
     needs: [plan, level-4]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 5 && (needs.level-4.result == 'success' || (inputs.onFailure == 'continue' && needs.level-4.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 5
       repositories: ${{ needs.plan.outputs.level5 }}
@@ -239,7 +249,8 @@ jobs:
     name: Level 6
     needs: [plan, level-5]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 6 && (needs.level-5.result == 'success' || (inputs.onFailure == 'continue' && needs.level-5.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 6
       repositories: ${{ needs.plan.outputs.level6 }}
@@ -252,7 +263,8 @@ jobs:
     name: Level 7
     needs: [plan, level-6]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 7 && (needs.level-6.result == 'success' || (inputs.onFailure == 'continue' && needs.level-6.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 7
       repositories: ${{ needs.plan.outputs.level7 }}
@@ -265,7 +277,8 @@ jobs:
     name: Level 8
     needs: [plan, level-7]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 8 && (needs.level-7.result == 'success' || (inputs.onFailure == 'continue' && needs.level-7.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 8
       repositories: ${{ needs.plan.outputs.level8 }}
@@ -278,7 +291,8 @@ jobs:
     name: Level 9
     needs: [plan, level-8]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 9 && (needs.level-8.result == 'success' || (inputs.onFailure == 'continue' && needs.level-8.result == 'failure')) }}
-    uses: ./.github/workflows/release-train-level.yml
+    permissions: {}
+    uses: $/.github/workflows/release-train-level.yml
     with:
       level: 9
       repositories: ${{ needs.plan.outputs.level9 }}
@@ -291,6 +305,7 @@ jobs:
     name: Summary
     needs: [plan, level-0, level-1, level-2, level-3, level-4, level-5, level-6, level-7, level-8, level-9]
     if: ${{ always() && needs.plan.result == 'success' && !inputs.dryRun }}
+    permissions: {}
     runs-on: ubuntu-latest
     outputs:
       results: ${{ steps.summary.outputs.results }}

@@ -2,6 +2,11 @@ name: Common Snyk pull request comment
 
 on:
   workflow_call:
+    inputs:
+      runsOn:
+        description: 'The runner that posts the comment.'
+        type: string
+        default: 'ubuntu-latest'
 
 permissions: {}
 
@@ -11,9 +16,9 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runsOn }}
     permissions:
-      pull-requests: write
+      pull-requests: write # post or edit the summary comment
     concurrency:
       group: snyk-pr-comment-${{ github.event.pull_request.number }}
       cancel-in-progress: false

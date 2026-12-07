@@ -1,0 +1,18 @@
+{
+  "codeCoverage": {
+    "Configuration": {
+      "Format": "cobertura",
+      "CodeCoverage": {
+        "SkipAutoProperties": true,
+        "ModulePaths": {
+          "Include": [
+            "sonarcloud.*"
+          ],
+          "Exclude": [
+            ".*Tests\\.dll$"
+          ]
+        }
+      }
+    }
+  }
+}

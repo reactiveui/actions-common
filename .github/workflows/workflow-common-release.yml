@@ -1,7 +1,7 @@
 name: Common .NET build and release workflow
 
-permissions:
-  contents: read
+# Each job grants only what it uses.
+permissions: {}
 
 on:
   workflow_call:
@@ -126,8 +126,9 @@ on:
 
 jobs:
   build:
+    name: build
     permissions:
-      contents: write
+      contents: read # check out the code to pack; workflow-common-create-release creates the tag
     environment:
       name: release
     runs-on: ${{ inputs.buildOs }}
@@ -142,6 +143,7 @@ jobs:
         with:
           ref: ${{ inputs.sourceRef }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment
@@ -191,14 +193,15 @@ jobs:
           auto-increment: ${{ inputs.minverAutoIncrement }}
           version-override: ${{ inputs.versionOverride }}
 
-      - name: Build (dotnet)
+      - name: Build and pack NuGet packages
         if: inputs.useUNO == false
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
-          create-packages: 'false'
+          create-packages: 'true'
+          package-output: packages
 
       - name: Build (UNO)
         if: inputs.useUNO == true
@@ -209,7 +212,8 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
 
       # SOLUTION_FILE stays unquoted so an empty value passes no argument.
-      - name: Pack NuGet packages
+      - name: Pack NuGet packages (UNO)
+        if: inputs.useUNO == true
         shell: bash
         working-directory: ${{ inputs.srcFolder }}
         env:
@@ -234,17 +238,13 @@ jobs:
           if-no-files-found: error
 
   sign:
+    name: sign
     needs: build
-    permissions:
-      contents: read
+    # Signing works on the downloaded packages and needs no repository access.
+    permissions: {}
     environment:
       name: release
     runs-on: ubuntu-latest
-    # Composite actions cannot declare secret inputs, so certum-sign reads these from env.
-    env:
-      CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
-      CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
-      CERTUM_CERT_FINGERPRINT: ${{ secrets.CERTUM_CERT_FINGERPRINT }}
     steps:
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment
@@ -259,6 +259,11 @@ jobs:
 
       - name: Sign packages with Certum SimplySign (SafeSign)
         uses: $/.github/actions/certum-sign
+        env:
+          # Composite actions cannot declare secret inputs, so certum-sign reads these from env.
+          CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+          CERTUM_CERT_FINGERPRINT: ${{ secrets.CERTUM_CERT_FINGERPRINT }}
         with:
           packages-glob: 'signed/*.nupkg'
           timestamp-url: ${{ inputs.signingTimestampUrl }}

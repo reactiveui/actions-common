@@ -1,4 +1,3 @@
-#!/usr/bin/env dotnet run
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -16,14 +15,20 @@ Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Dire
 
 string[] flags = prerelease is "true" ? ["--prerelease"] : [];
 
-var assets = Directory.Exists(Program.AssetFolder) ? Directory.GetFiles(Program.AssetFolder, assetGlob) : [];
+string[] assets = Directory.Exists(Program.AssetFolder) ? [.. Directory.GetFiles(Program.AssetFolder, assetGlob).Order(StringComparer.Ordinal)] : [];
 
-Array.Sort(assets, StringComparer.Ordinal);
+if (assets is [])
+{
+    Console.WriteLine("::error::No downloaded files matched the release asset pattern.");
+    return Program.UsageError;
+}
 
-return Process.Run(
+var release = await Process.RunAsync(
     "gh",
-    ["release", "create", tag, "--repo", repository, "--target", target, "--title",
-        title, "--notes-file", "release-notes.md", .. flags, .. assets]).ExitCode;
+    ["release", "create", tag, "--repo", repository, "--target", target, "--title", title, "--notes-file", "release-notes.md", .. flags, .. assets],
+    cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+return release.ExitCode;
 
 /// <summary>Creates a GitHub release, and its tag, with the matching downloaded files attached.</summary>
 internal static partial class Program
