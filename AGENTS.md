@@ -108,7 +108,9 @@ through its own apphost.
 
 ### `dotnet run -` and File-Based Apps
 
-- **Arguments follow `--`.** An empty string arrives as an empty argument.
+- **Arguments follow `--`.** An empty string arrives as an empty argument, except under the CodeQL build tracer on
+  Windows, which rewrites the `dotnet` command line and can drop it. A script that runs after `codeql-action/init`
+  reads its inputs from the environment variables its step sets, as `dotnet-build` does.
 - **Directives go at the top of the script:** `#:package Name@Version`, `#:property Key=Value` and `#:sdk`.
   Shared source paths belong in `action.yml`, passed through MSBuild properties. A property name cannot contain `:`.
 - **Native AOT is on by default.** Add `#:property PublishAot=false` when a package relies on reflection.
