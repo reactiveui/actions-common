@@ -76,9 +76,11 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 | `workflow-common-benchmarks.yml` | Runs [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet) projects and writes the results to the run summary. |
 | `workflow-common-benchmarks-ab.yml` | Benchmarks two commits on one runner and marks each benchmark faster, slower or unresolved. |
 
-The build, Snyk, SonarCloud, CodeQL and AOT workflows skip work a change cannot affect. A push or pull request that only
-changes `.github` skips the build, tests, Snyk, SonarCloud and the C# and JavaScript analysis. CodeQL analyses GitHub
-Actions only when something under `.github` changed. Skipped jobs still pass required checks.
+The build, Snyk, SonarCloud and AOT workflows skip work a change cannot affect. A push or pull request that only
+changes `.github` skips the build, tests, Snyk and SonarCloud. Skipped jobs still pass required checks.
+
+CodeQL runs every enabled language on every push and pull request. A code scanning merge rule waits for each analysis
+the default branch has, and a skipped language uploads nothing, so it would block the merge.
 
 ## Snyk and SonarCloud scans
 

@@ -60,19 +60,8 @@ on:
         description: 'Run CodeQL JavaScript/TypeScript analysis'
 
 jobs:
-  changes:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    outputs:
-      code: ${{ steps.changes.outputs.code }}
-      workflows: ${{ steps.changes.outputs.workflows }}
-    steps:
-    - name: Detect changed areas
-      id: changes
-      uses: $/.github/actions/detect-changes
-
-  # Code is analysed when code changes and GitHub Actions when .github changes. A skipped job still passes a
-  # required check.
+  # Every enabled language runs on every event, whatever the change touched. A code scanning ruleset waits for each
+  # analysis the default branch has, and a skipped job uploads none, so skipping by changed files blocks the merge.
   analyze-csharp:
     permissions:
       security-events: write
@@ -80,8 +69,7 @@ jobs:
       packages: read
       actions: read
     name: Analyze C#
-    needs: changes
-    if: ${{ !cancelled() && inputs.analyzeCSharp && needs.changes.outputs.code != 'false' }}
+    if: ${{ inputs.analyzeCSharp }}
     runs-on: ${{ inputs.csharpRunsOn }}
     env:
       DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
@@ -127,8 +115,7 @@ jobs:
       packages: read
       actions: read
     name: Analyze GitHub Actions
-    needs: changes
-    if: ${{ !cancelled() && inputs.analyzeActions && needs.changes.outputs.workflows != 'false' }}
+    if: ${{ inputs.analyzeActions }}
     runs-on: ubuntu-latest
 
     steps:
@@ -153,8 +140,7 @@ jobs:
       packages: read
       actions: read
     name: Analyze JavaScript
-    needs: changes
-    if: ${{ !cancelled() && inputs.analyzeJavaScript && needs.changes.outputs.code != 'false' }}
+    if: ${{ inputs.analyzeJavaScript }}
     runs-on: ubuntu-latest
 
     steps:
