@@ -218,7 +218,8 @@ jobs:
       snyk-configured: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
       sonar-configured: ${{ secrets.SONAR_TOKEN != '' }}
       # WinUI and Uno projects only build and test on Windows.
-      analysis-runner: ${{ ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'ubuntu-latest' }}
+      # Analysis that needs macOS runs on the caller's macOS runner, which carries the Xcode in xcodeVersion.
+      analysis-runner: ${{ ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || (steps.changes.outputs.analysis-runner == 'macos-latest' && inputs.macosRunner) || steps.changes.outputs.analysis-runner || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -253,6 +254,7 @@ jobs:
       configuration: ${{ inputs.configuration }}
       installWorkloads: ${{ inputs.installWorkloads }}
       csharpRunsOn: ${{ needs.changes.outputs.analysis-runner }}
+      xcodeVersion: ${{ inputs.xcodeVersion }}
       analyzeJavaScript: ${{ inputs.analyzeJavaScript }}
 
   snyk:
@@ -310,6 +312,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # Each .NET Apple SDK asks for one Xcode version, and a runner image defaults to whichever Xcode it ships.
+      - name: Select Xcode
+        if: runner.os == 'macOS' && inputs.xcodeVersion != ''
+        env:
+          XCODE_VERSION: ${{ inputs.xcodeVersion }}
+        run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
       - name: Setup .NET Environment
         id: environment
