@@ -9,8 +9,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="StyleSharp.Analyzers" Version="5.2.0" PrivateAssets="all" />
-    <PackageReference Include="PerformanceSharp.Analyzers" Version="5.2.0" PrivateAssets="all" />
-    <PackageReference Include="SecuritySharp.Analyzers" Version="5.2.0" PrivateAssets="all" />
+    <PackageReference Include="StyleSharp.Analyzers" Version="5.3.0" PrivateAssets="all" />
+    <PackageReference Include="PerformanceSharp.Analyzers" Version="5.3.0" PrivateAssets="all" />
+    <PackageReference Include="SecuritySharp.Analyzers" Version="5.3.0" PrivateAssets="all" />
   </ItemGroup>
 </Project>
