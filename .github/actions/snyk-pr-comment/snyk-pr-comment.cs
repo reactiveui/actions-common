@@ -30,17 +30,7 @@ var cancellationToken = timeout.Token;
 
 var root = Path.Combine(CurrentDirectory, "snyk-pr-comments");
 
-var scans = Path.Combine(root, "snyk-pr-report-scans");
-
-// Download Artifact extracts a single matched artifact directly into the destination.
-if (!Directory.Exists(scans))
-{
-    scans = root;
-}
-
-var container = Path.Combine(root, "snyk-pr-report-container", "container.md");
-
-if (!Directory.Exists(scans) && !File.Exists(container))
+if (!Directory.Exists(root))
 {
     Console.WriteLine("::notice::No Snyk results to post for this run.");
     return;
@@ -85,9 +75,12 @@ foreach (var (mode, title) in new (string, string)[]
     ("iac", "Infrastructure as code"), ("container", "Container image"),
 })
 {
-    var path = mode is "container" && File.Exists(container) ? container : Path.Combine(scans, $"{mode}.md");
-    if (File.Exists(path))
+    // Each scan group uploads its own snyk-pr-report-<group> artifact, and Download Artifact extracts each
+    // one into its own folder, or straight into the destination when only one matched.
+    using var matches = Directory.EnumerateFiles(root, $"{mode}.md", SearchOption.AllDirectories).GetEnumerator();
+    if (matches.MoveNext())
     {
+        var path = matches.Current;
         hasReport = true;
         _ = summary.AppendLine(await File.ReadAllTextAsync(path, cancellationToken));
     }
