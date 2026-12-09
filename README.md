@@ -70,7 +70,7 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 
 | Workflow | What it does |
 |---|---|
-| `workflow-common-setup-and-build.yml` | The standard CI. Builds and tests on Windows (x64 and Arm64) and Linux, adds macOS when changed projects use Apple targets or packages, uploads coverage to Codecov, and runs CodeQL, Snyk and SonarCloud. |
+| `workflow-common-setup-and-build.yml` | The standard CI. Builds and tests on Windows (x64 and Arm64) and Linux, adds macOS when changed projects have macOS target frameworks, uploads coverage to Codecov, and runs CodeQL, Snyk and SonarCloud. |
 | `workflow-common-release.yml` | Chooses the release version, builds and packs, then signs the packages with SafeSign. |
 | `workflow-common-release-unsigned.yml` | Builds and packs without signing. |
 | `workflow-common-create-release.yml` | Creates the GitHub release and its tag, with release notes and the packages attached. |
@@ -79,7 +79,7 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 | `workflow-common-snyk-pr-comment.yml` | Posts or updates one Snyk summary comment on each same-repository pull request. |
 | `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard on the default branch, publishes the result and uploads the SARIF report to code scanning. The caller grants `contents: read`, `id-token: write` and `security-events: write`. |
 | `workflow-common-codeql.yml` | Runs CodeQL on C#, on the repository's GitHub Actions and, if you ask, on JavaScript. The standard CI calls it. |
-| `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows, Linux and macOS and runs it. |
+| `workflow-common-aot-smoke.yml` | Publishes a native AOT test app on Windows and Linux, plus macOS when the change has macOS targets, and runs it. |
 | `workflow-common-benchmarks.yml` | Runs [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet) projects and writes the results to the run summary. |
 | `workflow-common-benchmarks-ab.yml` | Benchmarks two commits on one runner and marks each benchmark faster, slower or unresolved. |
 
@@ -92,7 +92,7 @@ uploads nothing. Snyk skips a change that only touches `.github`. The AOT workfl
 The standard CI runs Snyk when the caller passes both `SNYK_TOKEN` and `SNYK_ORG_ID`, and SonarCloud when it passes
 `SONAR_TOKEN`. Pass them in the build job, as the example under [Calling a workflow](#calling-a-workflow) shows.
 
-SonarCloud waits for the Windows, Linux and macOS test runs and imports their merged coverage. It runs the tests
+SonarCloud waits for the test runs and imports their merged coverage. It runs the tests
 itself only when that coverage is missing. The project key defaults to `<owner>_<repository>` and the organization to
 the repository owner. Set `sonarProjectKey` and `sonarOrganization` to change them.
 
@@ -122,8 +122,7 @@ Each same-repository pull request gets one Snyk summary comment as soon as the s
 build or tests. Each scan has a collapsible section with its status and a findings table. The Secrets section shows only a count.
 The comment uses the current pull request commit and updates in place. It does not change Snyk dashboard publishing.
 
-CodeQL, Snyk Open Source and SonarCloud choose one runner by reading the checkout's project and build declarations.
-Apple targets use macOS, Windows targets use Windows, and other projects use Ubuntu. Uno and WinUI builds use Windows.
+CodeQL, Snyk Open Source and SonarCloud run on `analysisRunner`, which defaults to Windows. They never run on macOS.
 Set `SNYK_RUNS_ON` to choose Snyk's runner yourself.
 
 ## Composite actions

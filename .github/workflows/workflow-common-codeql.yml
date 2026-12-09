@@ -48,11 +48,6 @@ on:
         default: 'windows-latest'
         description: 'Runner for C# analysis (use windows-latest for projects with Windows-specific targets)'
 
-      xcodeVersion:
-        type: string
-        default: ''
-        description: 'Xcode a macOS runner selects, as installed on it (e.g. "27.2" for /Applications/Xcode_27.2.app). Empty keeps the image default.'
-
       analyzeActions:
         type: boolean
         default: true
@@ -80,13 +75,6 @@ jobs:
       with:
         fetch-depth: 0
         persist-credentials: false
-
-    # Each .NET Apple SDK asks for one Xcode version, and a runner image defaults to whichever Xcode it ships.
-    - name: Select Xcode
-      if: runner.os == 'macOS' && inputs.xcodeVersion != ''
-      env:
-        XCODE_VERSION: ${{ inputs.xcodeVersion }}
-      run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
     - name: Setup .NET Environment
       uses: $/.github/actions/dotnet-environment

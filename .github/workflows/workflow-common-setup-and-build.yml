@@ -41,11 +41,6 @@ on:
         default: true
         description: 'Run tests + collect coverage on each OS'
 
-      includeMacOS:
-        type: boolean
-        default: false
-        description: 'Force a macOS build. macOS is detected automatically by default.'
-
       macosRunner:
         type: string
         default: 'macos-latest'
@@ -59,7 +54,7 @@ on:
       analysisRunner:
         type: string
         default: 'windows-latest'
-        description: 'Runner label for SonarCloud and Snyk. Windows builds the Windows and Apple targets. Empty picks Windows for those targets, otherwise Ubuntu. Set a macOS label only when the analysis build needs a Mac.'
+        description: 'Runner label for CodeQL, SonarCloud and Snyk: windows-latest or ubuntu-latest.'
 
       minverMinimumMajorMinor:
         type: string
@@ -223,8 +218,7 @@ jobs:
       snyk-configured: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
       sonar-configured: ${{ secrets.SONAR_TOKEN != '' }}
       # A caller's analysisRunner wins. WinUI and Uno projects only build and test on Windows.
-      # Detection picks Windows or Ubuntu; a macOS label only comes from analysisRunner and maps to the caller's macOS runner.
-      analysis-runner: ${{ (inputs.analysisRunner == 'macos-latest' && inputs.macosRunner) || inputs.analysisRunner || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'ubuntu-latest' }}
+      analysis-runner: ${{ inputs.analysisRunner || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'windows-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -259,7 +253,6 @@ jobs:
       configuration: ${{ inputs.configuration }}
       installWorkloads: ${{ inputs.installWorkloads }}
       csharpRunsOn: ${{ needs.changes.outputs.analysis-runner }}
-      xcodeVersion: ${{ inputs.xcodeVersion }}
       analyzeJavaScript: ${{ inputs.analyzeJavaScript }}
 
   snyk:
@@ -317,13 +310,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      # Each .NET Apple SDK asks for one Xcode version, and a runner image defaults to whichever Xcode it ships.
-      - name: Select Xcode
-        if: runner.os == 'macOS' && inputs.xcodeVersion != ''
-        env:
-          XCODE_VERSION: ${{ inputs.xcodeVersion }}
-        run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
       - name: Setup .NET Environment
         id: environment
@@ -485,7 +471,7 @@ jobs:
           # Both Windows legs report runner.os as Windows, so the Arm64 leg needs its own artifact names.
           artifact-suffix: ${{ runner.arch == 'ARM64' && '-ARM64' || '' }}
 
-  # Linux always builds. Add macOS when the change affects Apple targets or the caller requests it.
+  # Linux always builds. macOS builds only when the change affects projects with macOS target frameworks.
   build-unix:
     # GitHub appends the matrix value, so the check stays build-unix (ubuntu-latest).
     name: build-unix
@@ -497,7 +483,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((needs.changes.outputs.macos == 'true' || inputs.includeMacOS) && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
