@@ -1,0 +1,36 @@
+name: Apple simulator test
+description: Boot an iOS or tvOS simulator, run a test project on it with dotnet test, then shut it down. macOS runners only.
+
+inputs:
+  project:
+    description: 'Test project, relative to the checkout.'
+    required: true
+  framework:
+    description: 'iOS or tvOS target framework to test, e.g. net11.0-ios or net11.0-tvos. It picks the simulator platform.'
+    required: true
+  configuration:
+    description: 'Build configuration.'
+    required: false
+    default: 'Debug'
+  device-name:
+    description: 'Exact simulator name, e.g. "iPhone 17". Empty picks the first iPhone or Apple TV on the newest runtime.'
+    required: false
+    default: ''
+  boot-timeout:
+    description: 'Seconds the simulator may take to boot.'
+    required: false
+    default: '600'
+
+runs:
+  using: composite
+  steps:
+    - name: Run the tests on a simulator
+      shell: bash
+      env:
+        TEST_PROJECT: ${{ inputs.project }}
+        TEST_FRAMEWORK: ${{ inputs.framework }}
+        TEST_CONFIGURATION: ${{ inputs.configuration }}
+        SIMULATOR_NAME: ${{ inputs.device-name }}
+        SIMULATOR_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/apple-simulator-test.cs" -- "$TEST_PROJECT" "$TEST_FRAMEWORK" "$TEST_CONFIGURATION" "$SIMULATOR_NAME" "$SIMULATOR_BOOT_TIMEOUT"

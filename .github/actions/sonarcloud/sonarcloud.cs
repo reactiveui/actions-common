@@ -23,6 +23,9 @@ internal static partial class Program
     /// <summary>The suffix the .NET SDK adds to a file-based app's path to name its in-memory project.</summary>
     private const string FileBasedAppProjectSuffix = ".csproj";
 
+    /// <summary>Test run output, such as TUnit's HTML report, which lands under the scanned folder before the analysis ends.</summary>
+    private const string TestOutputExclusion = "**/TestResults/**";
+
     /// <summary>The XML namespace of the scanner's ProjectInfo.xml files.</summary>
     private static readonly XNamespace ProjectInfoNamespace = "http://www.sonarsource.com/msbuild/integration/2015/1";
 
@@ -76,7 +79,7 @@ internal static partial class Program
                 "/d:sonar.vbnet.roslyn.ignoreIssues=true",
                 $"/d:sonar.cs.cobertura.reportsPaths={coverageGlob}",
                 .. IgnoreRuleSwitches(ignoreRules),
-                .. Switch("/d:sonar.exclusions=", exclusions),
+                $"/d:sonar.exclusions={(exclusions is "" ? TestOutputExclusion : $"{exclusions},{TestOutputExclusion}")}",
                 .. Switch("/d:sonar.coverage.exclusions=", coverageExclusions),
                 .. Switch("/d:sonar.cpd.exclusions=", cpdExclusions),
                 .. Switch("/d:sonar.test.exclusions=", testExclusions),

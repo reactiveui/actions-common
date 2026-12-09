@@ -70,7 +70,7 @@ This repository has no CI that runs the reusable workflows. The repositories tha
 
 | Workflow | What it does |
 |---|---|
-| `workflow-common-setup-and-build.yml` | The standard CI. Builds and tests on Windows and Linux, adds macOS when changed projects use Apple targets or packages, uploads coverage to Codecov, and runs CodeQL, Snyk and SonarCloud. |
+| `workflow-common-setup-and-build.yml` | The standard CI. Builds and tests on Windows (x64 and Arm64) and Linux, adds macOS when changed projects use Apple targets or packages, uploads coverage to Codecov, and runs CodeQL, Snyk and SonarCloud. |
 | `workflow-common-release.yml` | Chooses the release version, builds and packs, then signs the packages with SafeSign. |
 | `workflow-common-release-unsigned.yml` | Builds and packs without signing. |
 | `workflow-common-create-release.yml` | Creates the GitHub release and its tag, with release notes and the packages attached. |
@@ -136,7 +136,9 @@ Set `SNYK_RUNS_ON` to choose Snyk's runner yourself.
 | `dotnet-test` | Runs the tests on [Microsoft Testing Platform](https://learn.microsoft.com/en-us/dotnet/core/testing/microsoft-testing-platform-intro) and uploads coverage and diagnostic logs. `test-projects` (`testProjects` on the build workflow) takes globs that narrow the run to matching projects, with `!` lines to exclude. |
 | `minver` | Reads the version from git tags and exports it for the build. |
 | `compute-version-and-tag` | Works out the next release version from the latest release tag. |
-| `sonarcloud` | Starts a SonarCloud scan before the build and finishes it after the tests. The end step maps coverage paths from other runners onto the checkout. |
+| `sonarcloud` | Starts a SonarCloud scan before the build and finishes it after the tests. The end step maps coverage paths from other runners onto the checkout. It always excludes `**/TestResults/**`, so test run output such as TUnit's HTML report is not analyzed as source. |
+| `android-emulator-test` | Boots an Android emulator, runs a test project on it and shuts it down. Linux x64 runners only. |
+| `apple-simulator-test` | Boots an iOS or tvOS simulator, runs a test project on it and shuts it down. macOS runners only. |
 | `certum-sign` | Signs `.nupkg` files with the SafeSign tool and verifies them. |
 | `dotnet-benchmarks` | Checks out a commit and runs benchmark projects for the A/B workflow. |
 | `detect-changes` | Reports changes to workflows and code. It can also detect Apple changes or choose a runner for a full scan. |
@@ -377,7 +379,8 @@ so its coverage also covers code that only one operating system runs.
 ## WinUI tests
 
 A WinUI test needs the Windows App Runtime. Workloads do not install it and the runner image does not have it.
-Set `installWindowsAppRuntime: true` and the workflow installs it before the tests run.
+Set `installWindowsAppRuntime: true` and the workflow installs it before the tests run. The x64 and Arm64
+Windows jobs each install the runtime for their own CPU.
 
 The runtime defaults to the latest stable `Microsoft.WindowsAppSDK` major.minor, which Renovate keeps current.
 Set `windowsAppRuntimeVersion` only to pin an older runtime.

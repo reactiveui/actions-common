@@ -408,9 +408,14 @@ jobs:
           project-key: ${{ inputs.sonarProjectKey || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
           working-directory: ${{ inputs.srcFolder }}
 
+  # Windows always builds on both x64 and Arm64. GitHub appends the matrix value to the check name.
   build-windows:
     name: build-windows
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
     permissions:
       contents: read # check out the code to build
     outputs:
@@ -472,6 +477,8 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+          # Both Windows legs report runner.os as Windows, so the Arm64 leg needs its own artifact names.
+          artifact-suffix: ${{ runner.arch == 'ARM64' && '-ARM64' || '' }}
 
   # Linux always builds. Add macOS when the change affects Apple targets or the caller requests it.
   build-unix:

@@ -29,7 +29,7 @@ inputs:
     required: false
     default: ''
   exclusions:
-    description: 'Comma-separated glob list for sonar.exclusions (files Sonar fully ignores). Empty = flag omitted.'
+    description: 'Comma-separated glob list for sonar.exclusions (files Sonar fully ignores). **/TestResults/** is always added.'
     required: false
     default: ''
   coverage-exclusions:
