@@ -56,6 +56,11 @@ on:
         default: ''
         description: 'Xcode the macOS build selects, as installed on the runner (e.g. "27.2" for /Applications/Xcode_27.2.app). Empty keeps the image default.'
 
+      analysisRunner:
+        type: string
+        default: 'windows-latest'
+        description: 'Runner label for SonarCloud and Snyk. Windows builds the Windows and Apple targets. Empty picks Windows for those targets, otherwise Ubuntu. Set a macOS label only when the analysis build needs a Mac.'
+
       minverMinimumMajorMinor:
         type: string
         default: ''
@@ -217,9 +222,9 @@ jobs:
       # Job conditions cannot read secrets. Pass only whether they are present.
       snyk-configured: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
       sonar-configured: ${{ secrets.SONAR_TOKEN != '' }}
-      # WinUI and Uno projects only build and test on Windows.
-      # Analysis that needs macOS runs on the caller's macOS runner, which carries the Xcode in xcodeVersion.
-      analysis-runner: ${{ ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || (steps.changes.outputs.analysis-runner == 'macos-latest' && inputs.macosRunner) || steps.changes.outputs.analysis-runner || 'ubuntu-latest' }}
+      # A caller's analysisRunner wins. WinUI and Uno projects only build and test on Windows.
+      # Detection picks Windows or Ubuntu; a macOS label only comes from analysisRunner and maps to the caller's macOS runner.
+      analysis-runner: ${{ (inputs.analysisRunner == 'macos-latest' && inputs.macosRunner) || inputs.analysisRunner || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -232,7 +237,7 @@ jobs:
         uses: $/.github/actions/detect-changes
         with:
           checkout: 'false'
-          detect-analysis-runner: ${{ !inputs.useUNO && !inputs.installWindowsAppRuntime }}
+          detect-analysis-runner: ${{ inputs.analysisRunner == '' && !inputs.useUNO && !inputs.installWindowsAppRuntime }}
 
   # Every enabled language runs on every event. A code scanning merge rule waits for each analysis the default branch
   # has, and a skipped language uploads nothing.
