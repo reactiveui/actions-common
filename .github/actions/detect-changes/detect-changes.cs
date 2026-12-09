@@ -151,12 +151,9 @@ internal static partial class Program
     /// <returns>The GitHub-hosted runner label.</returns>
     private static async Task<string> DetectAnalysisRunnerAsync(CancellationToken cancellationToken)
     {
-        if (await RevisionUsesPlatformAsync(null, Head, HasMacOsTarget, HasMacOsPackageName, cancellationToken).ConfigureAwait(false))
-        {
-            return "macos-latest";
-        }
-
+        // Analysis runs on Windows or Ubuntu only. Windows builds every platform target framework.
         return await RevisionUsesPlatformAsync(null, Head, HasWindowsTarget, HasWindowsPackageName, cancellationToken).ConfigureAwait(false)
+            || await RevisionUsesPlatformAsync(null, Head, HasMacOsTarget, HasMacOsPackageName, cancellationToken).ConfigureAwait(false)
             ? "windows-latest"
             : "ubuntu-latest";
     }
