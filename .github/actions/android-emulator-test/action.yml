@@ -1,0 +1,46 @@
+name: Android emulator test
+description: Boot an Android emulator, run a test project on it with dotnet test, then shut it down. Linux x64 runners only.
+
+inputs:
+  project:
+    description: 'Test project, relative to the checkout.'
+    required: true
+  framework:
+    description: 'Android target framework to test, e.g. net11.0-android37.'
+    required: true
+  configuration:
+    description: 'Build configuration.'
+    required: false
+    default: 'Debug'
+  api-level:
+    description: 'Android API level of the system image.'
+    required: false
+    default: '36'
+  target:
+    description: 'System image target, e.g. google_apis or default.'
+    required: false
+    default: 'google_apis'
+  abi:
+    description: 'System image ABI.'
+    required: false
+    default: 'x86_64'
+  boot-timeout:
+    description: 'Seconds the emulator may take to boot.'
+    required: false
+    default: '600'
+
+runs:
+  using: composite
+  steps:
+    - name: Run the tests on an emulator
+      shell: bash
+      env:
+        TEST_PROJECT: ${{ inputs.project }}
+        TEST_FRAMEWORK: ${{ inputs.framework }}
+        TEST_CONFIGURATION: ${{ inputs.configuration }}
+        EMULATOR_API_LEVEL: ${{ inputs.api-level }}
+        EMULATOR_TARGET: ${{ inputs.target }}
+        EMULATOR_ABI: ${{ inputs.abi }}
+        EMULATOR_BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/android-emulator-test.cs" -- "$TEST_PROJECT" "$TEST_FRAMEWORK" "$TEST_CONFIGURATION" "$EMULATOR_API_LEVEL" "$EMULATOR_TARGET" "$EMULATOR_ABI" "$EMULATOR_BOOT_TIMEOUT"

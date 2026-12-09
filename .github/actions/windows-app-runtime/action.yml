@@ -35,12 +35,14 @@ runs:
       shell: pwsh
       env:
         WINDOWS_APP_RUNTIME_VERSION: ${{ inputs.version }}
-      run: Invoke-WebRequest -Uri "https://aka.ms/windowsappsdk/$env:WINDOWS_APP_RUNTIME_VERSION/latest/windowsappruntimeinstall-x64.exe" -OutFile "$env:RUNNER_TEMP/windowsappruntimeinstall-x64.exe"
+        # A test host loads the runtime built for its own CPU, so an Arm64 runner needs the Arm64 installer.
+        INSTALLER_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      run: Invoke-WebRequest -Uri "https://aka.ms/windowsappsdk/$env:WINDOWS_APP_RUNTIME_VERSION/latest/windowsappruntimeinstall-$env:INSTALLER_ARCH.exe" -OutFile "$env:RUNNER_TEMP/windowsappruntimeinstall.exe"
 
     - name: Install Windows App Runtime
       if: steps.before.outputs.registered != 'True'
       shell: pwsh
-      run: '& "$env:RUNNER_TEMP/windowsappruntimeinstall-x64.exe" --quiet'
+      run: '& "$env:RUNNER_TEMP/windowsappruntimeinstall.exe" --quiet'
 
     - name: Check the runtime is registered
       id: after
