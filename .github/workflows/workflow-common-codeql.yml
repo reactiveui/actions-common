@@ -85,7 +85,7 @@ jobs:
         install-workloads: ${{ inputs.installWorkloads && 'true' || 'false' }}
 
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         languages: csharp
         build-mode: manual
@@ -100,7 +100,7 @@ jobs:
         create-packages: 'false'
 
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         category: "/language:csharp"
 
@@ -119,13 +119,13 @@ jobs:
         persist-credentials: false
 
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         languages: actions
         queries: security-extended
 
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         category: "/language:actions"
 
@@ -144,12 +144,12 @@ jobs:
         persist-credentials: false
 
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         languages: javascript-typescript
         queries: security-extended
 
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         category: "/language:javascript-typescript"
