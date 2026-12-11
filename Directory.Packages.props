@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <RoslynCommonAnalyzersVersion>5.5.4</RoslynCommonAnalyzersVersion>
+    <RoslynCommonAnalyzersVersion>5.6.1</RoslynCommonAnalyzersVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="StyleSharp.Analyzers" Version="$(RoslynCommonAnalyzersVersion)" />
@@ -9,7 +9,7 @@
     <PackageVersion Include="SecuritySharp.Analyzers" Version="$(RoslynCommonAnalyzersVersion)" />
     <PackageVersion Include="OpenMcdf" Version="3.4.0" />
     <PackageVersion Include="Microsoft.Build" Version="18.12.2" />
-    <PackageVersion Include="Refit" Version="18.1.0" />
+    <PackageVersion Include="Refit" Version="18.2.1" />
     <PackageVersion Include="TUnit" Version="1.90.6" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
   </ItemGroup>
