@@ -17,13 +17,13 @@
   <Choose>
     <When Condition="'$(TargetFramework)' != '' And $([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net11.0'))">
       <ItemGroup>
-        <PackageVersion Include="System.IO.Hashing" Version="11.0.0" />
+        <PackageVersion Include="System.IO.Hashing" Version="11.0.1" />
         <PackageVersion Include="Microsoft.Extensions.FileSystemGlobbing" Version="11.0.0" />
       </ItemGroup>
     </When>
     <Otherwise>
       <ItemGroup>
-        <PackageVersion Include="System.IO.Hashing" Version="10.0.15" />
+        <PackageVersion Include="System.IO.Hashing" Version="10.0.16" />
         <PackageVersion Include="Microsoft.Extensions.FileSystemGlobbing" Version="10.0.15" />
       </ItemGroup>
     </Otherwise>
