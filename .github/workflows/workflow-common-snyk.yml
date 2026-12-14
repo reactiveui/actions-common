@@ -111,6 +111,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # A build needs the history that version stamping reads.
+          fetch-depth: 0
 
       - name: Setup .NET Environment
         uses: $/.github/actions/dotnet-environment
@@ -121,15 +123,16 @@ jobs:
           install-workloads: ${{ matrix.group == 'dependencies' && inputs.installWorkloads }}
           stamp-version: 'false'
 
-      - name: Restore dependencies
+      # Publication follows a full build. A run that only scans needs no more than the restore.
+      - name: Restore and build
         id: restore
         if: matrix.group == 'dependencies'
         uses: $/.github/actions/dotnet-build
         with:
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.projectFile || inputs.solutionFile }}
-          configuration: ''
-          restore-only: 'true'
+          configuration: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && 'Release' || '' }}
+          restore-only: ${{ !(github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch) }}
 
       - name: Find the restored NuGet assets
         id: assets
@@ -158,7 +161,7 @@ jobs:
           directory: ${{ inputs.srcFolder }}
           target: ${{ inputs.projectFile != '' && format('--file={0}', steps.assets.outputs.path) || '--all-projects' }}
           option: ${{ inputs.targetFramework }}
-          skip-reason: ${{ steps.restore.outcome != 'success' && 'NuGet restore did not complete.' || (inputs.projectFile != '' && steps.assets.outcome != 'success' && 'The restored assets could not be found.') || '' }}
+          skip-reason: ${{ steps.restore.outcome != 'success' && 'The restore or build did not complete.' || (inputs.projectFile != '' && steps.assets.outcome != 'success' && 'The restored assets could not be found.') || '' }}
 
       - name: Scan source code (Snyk Code)
         if: ${{ !cancelled() && matrix.group == 'code' && steps.install.outcome == 'success' }}

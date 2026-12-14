@@ -49,7 +49,7 @@ ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main
 - SonarCloud runs when `SONAR_TOKEN` is passed. Snyk runs when `SNYK_TOKEN` and `SNYK_ORG_ID` are passed.
 - SonarCloud imports the merged coverage from the test runs.
 - Snyk findings are advisory and skip fork pull requests. Configure the scans with Actions variables: `SNYK_PROJECT_FILE`, `SNYK_TARGET_FRAMEWORK`, `SNYK_CODE_ENABLED`, `SNYK_SECRETS_ENABLED`, `SNYK_IAC_PATH`, `SNYK_CONTAINER_DOCKERFILE`, `SNYK_CONTAINER_CONTEXT`, `SNYK_API` and `SNYK_RUNS_ON`.
-- Only default branch runs publish to Snyk, so each repository keeps one set of projects. Pull requests are scanned and commented on, but never published. Dependency project names follow the runner's file paths, so changing the runner creates new projects.
+- Only default branch runs publish to Snyk, so each repository keeps one set of projects. Pull requests are scanned and commented on, but never published. Those runs build the solution first and publish one dependency project per project file, holding the packages of every target framework. It is sent with the request the Snyk CLI uses, which is not part of Snyk's documented API.
 
 ## Composite actions
 
