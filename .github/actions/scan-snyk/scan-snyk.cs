@@ -5,7 +5,9 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -148,27 +150,29 @@ try
     var warning = exitCode is not (Program.NoFindings or Program.NothingToScan);
     if (publish && exitCode is Program.NoFindings or Program.HasFindings)
     {
+        var success = " Published to Snyk.";
         var uploaded = true;
-        if (monitor)
+        if (mode is NuGet)
+        {
+            var graphs = Program.Command("snyk", workingDirectory, [.. scanArguments[..^1], "--print-graph"]);
+            var destination = new SnykDestination(repository, $"{server}/{repository}", reportReference);
+            var (published, publishFailure) = await Program.PublishDependenciesAsync(graphs, workspace, destination, cancellationToken);
+            success = $" Published {published} Snyk projects, one per project file.";
+            uploaded = publishFailure is null;
+            failure ??= publishFailure;
+        }
+        else if (monitor)
         {
             scanArguments.RemoveAt(scanArguments.Count - 1);
-            scanArguments[mode is NuGet ? 0 : 1] = "monitor";
+            scanArguments[1] = "monitor";
             scanArguments.Add($"--target-reference={reportReference}");
-            if (mode is Container)
-            {
-                scanArguments.Add($"--project-name={repository}");
-            }
-            else
-            {
-                scanArguments.Add(remoteRepository);
-            }
-
+            scanArguments.Add($"--project-name={repository}");
             var (monitorExitCode, monitorFailure) = await Program.RunSnykAsync(workingDirectory, scanArguments, true, cancellationToken);
             uploaded = monitorExitCode is Program.NoFindings;
             failure ??= monitorFailure;
         }
 
-        status += uploaded ? " Published to Snyk." : " Snyk publication failed.";
+        status += uploaded ? success : " Snyk publication failed.";
         warning |= !uploaded;
     }
 
@@ -207,6 +211,54 @@ internal static partial class Program
 
     /// <summary>Starts the line Snyk prints for an error title.</summary>
     private const string ErrorPrefix = "ERROR ";
+
+    /// <summary>Precedes a dependency graph in <c>--print-graph</c> output.</summary>
+    private const string GraphMarker = "DepGraph data:";
+
+    /// <summary>Precedes the manifest path in <c>--print-graph</c> output.</summary>
+    private const string TargetMarker = "DepGraph target:";
+
+    /// <summary>The restore output that names the project file it belongs to.</summary>
+    private const string AssetsFileName = "project.assets.json";
+
+    /// <summary>Lines from the graph marker to the manifest path.</summary>
+    private const int TargetOffset = 3;
+
+    /// <summary>Attempts for a request Snyk asks to be repeated.</summary>
+    private const int MaxAttempts = 4;
+
+    /// <summary>Seconds added to the wait before each repeat.</summary>
+    private const int RetrySeconds = 5;
+
+    /// <summary>The version Snyk expects on the project's own package.</summary>
+    private const string RootVersion = "1.0.0";
+
+    /// <summary>The node every dependency graph starts from.</summary>
+    private const string RootNode = "root-node";
+
+    /// <summary>The Snyk property that names a graph node.</summary>
+    private const string NodeIdProperty = "nodeId";
+
+    /// <summary>The Snyk property that names a node's package.</summary>
+    private const string PackageIdProperty = "pkgId";
+
+    /// <summary>The Snyk property that lists graph nodes.</summary>
+    private const string NodesProperty = "nodes";
+
+    /// <summary>The Snyk property that names a package manager.</summary>
+    private const string PackageManagerProperty = "pkgManager";
+
+    /// <summary>The Snyk property that holds a name.</summary>
+    private const string NameProperty = "name";
+
+    /// <summary>The Snyk property that holds a version.</summary>
+    private const string VersionProperty = "version";
+
+    /// <summary>The Snyk property that holds a dependency tree.</summary>
+    private const string GraphProperty = "graph";
+
+    /// <summary>Sends the publication requests.</summary>
+    private static readonly HttpClient Client = new();
 
     /// <summary>Builds a process command without shell argument parsing.</summary>
     /// <param name="fileName">The tool executable.</param>
@@ -314,6 +366,56 @@ internal static partial class Program
 
         _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, $"<details>\n<summary>{comment.Badge} · {title}</summary>\n\n{body}</details>\n", cancellationToken);
+    }
+
+    /// <summary>Publishes one Snyk project per project file, holding the packages of all its target frameworks.</summary>
+    /// <param name="graphs">The <c>snyk test --print-graph</c> command.</param>
+    /// <param name="workspace">The checkout that project names are relative to.</param>
+    /// <param name="destination">Where to publish.</param>
+    /// <param name="cancellationToken">Cancels resolution and publication.</param>
+    /// <returns>The number of projects published and the Markdown description of any failure.</returns>
+    /// <remarks>
+    /// <c>snyk monitor</c> creates a project for every target framework. This merges the graphs the CLI resolves
+    /// for each project file and sends the result with the request <c>snyk monitor</c> itself makes, which is
+    /// not part of Snyk's documented API.
+    /// </remarks>
+    internal static async Task<(int Published, string? Failure)> PublishDependenciesAsync(
+        ProcessStartInfo graphs,
+        string workspace,
+        SnykDestination destination,
+        CancellationToken cancellationToken)
+    {
+        graphs.RedirectStandardOutput = true;
+        graphs.RedirectStandardError = true;
+        var result = await Process.RunAndCaptureTextAsync(graphs, cancellationToken);
+        if (result.ExitStatus.ExitCode is not NoFindings)
+        {
+            return (0, DescribeFailure($"{result.StandardOutput}\n{result.StandardError}", true));
+        }
+
+        var projects = await ReadGraphsAsync(result.StandardOutput, graphs.WorkingDirectory, workspace, cancellationToken);
+        if (projects.Count is 0)
+        {
+            return (0, "Snyk printed no dependency graphs.");
+        }
+
+        var published = 0;
+        var failures = new StringBuilder();
+        foreach (var (manifest, graph) in projects)
+        {
+            var error = await SendAsync(destination, manifest, graph, cancellationToken);
+            if (error is null)
+            {
+                published++;
+                Console.WriteLine($"Published {destination.Repository}:{manifest.Path}");
+                continue;
+            }
+
+            Console.WriteLine($"::warning title=Snyk publication::{manifest.Path}: {error}");
+            _ = failures.AppendLine(CultureInfo.InvariantCulture, $"- {Escape(manifest.Path)}: {error}");
+        }
+
+        return (published, failures.Length is 0 ? null : failures.ToString());
     }
 
     /// <summary>Counts findings and adds a table without source text.</summary>
@@ -523,7 +625,288 @@ internal static partial class Program
             ? $"[How to fix this]({docs})"
             : $"Docs: {Escape(docs)}";
 
+    /// <summary>Reads every printed graph and merges those that belong to the same project file.</summary>
+    /// <param name="output">The <c>--print-graph</c> output.</param>
+    /// <param name="workingDirectory">The folder the printed paths are relative to.</param>
+    /// <param name="workspace">The checkout that project names are relative to.</param>
+    /// <param name="cancellationToken">Cancels reading the restore output.</param>
+    /// <returns>The merged graph of each project file.</returns>
+    private static async Task<Dictionary<SnykManifest, MergedGraph>> ReadGraphsAsync(
+        string output,
+        string workingDirectory,
+        string workspace,
+        CancellationToken cancellationToken)
+    {
+        var projects = new Dictionary<SnykManifest, MergedGraph>();
+        var lines = output.Split('\n', StringSplitOptions.TrimEntries);
+        for (var i = 0; i + TargetOffset < lines.Length; i++)
+        {
+            if (lines[i] is not GraphMarker || lines[i + TargetOffset - 1] is not TargetMarker)
+            {
+                continue;
+            }
+
+            using var graph = JsonDocument.Parse(lines[i + 1]);
+            var path = await ProjectPathAsync(Path.GetFullPath(lines[i + TargetOffset], workingDirectory), workspace, cancellationToken);
+            var manifest = new SnykManifest(graph.RootElement.GetProperty(PackageManagerProperty).GetProperty(NameProperty).GetString()!, path);
+            ref var merged = ref CollectionsMarshal.GetValueRefOrAddDefault(projects, manifest, out _);
+            merged ??= new();
+            merged.Add(graph.RootElement);
+        }
+
+        return projects;
+    }
+
+    /// <summary>Names the project file behind a scanned manifest.</summary>
+    /// <param name="manifestPath">The manifest Snyk scanned.</param>
+    /// <param name="workspace">The checkout the result is relative to.</param>
+    /// <param name="cancellationToken">Cancels reading the restore output.</param>
+    /// <returns>The relative path, the same on every operating system.</returns>
+    private static async Task<string> ProjectPathAsync(string manifestPath, string workspace, CancellationToken cancellationToken)
+    {
+        if (Path.GetFileName(manifestPath) is AssetsFileName)
+        {
+            await using var stream = File.OpenRead(manifestPath);
+            using var assets = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            manifestPath = assets.RootElement.GetProperty("project").GetProperty("restore").GetProperty("projectPath").GetString()!;
+        }
+
+        return Path.GetRelativePath(workspace, manifestPath).Replace('\\', '/');
+    }
+
+    /// <summary>Creates or updates the Snyk project of one project file.</summary>
+    /// <param name="destination">Where to publish.</param>
+    /// <param name="manifest">The project.</param>
+    /// <param name="graph">Its packages.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The HTTP status of a rejected request, or <see langword="null"/>.</returns>
+    private static async Task<string?> SendAsync(
+        SnykDestination destination,
+        SnykManifest manifest,
+        MergedGraph graph,
+        CancellationToken cancellationToken)
+    {
+        await using var buffer = new MemoryStream();
+        await using (var compressed = new GZipStream(buffer, CompressionLevel.Optimal, true))
+        {
+            await using var writer = new Utf8JsonWriter(compressed);
+            WriteRequest(writer, destination, manifest, graph);
+        }
+
+        var body = buffer.ToArray();
+        var api = (GetEnvironmentVariable("SNYK_API") is { Length: > 0 } configured ? configured : "https://api.snyk.io").TrimEnd('/');
+        var version = api.EndsWith("/v1", StringComparison.Ordinal) ? string.Empty : "/v1";
+        var address = new Uri($"{api}{version}/monitor/{manifest.PackageManager}/graph");
+        var status = HttpStatusCode.OK;
+        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, address);
+            request.Headers.Authorization = new("token", GetEnvironmentVariable("SNYK_TOKEN"));
+            request.Content = new ByteArrayContent(body);
+            request.Content.Headers.ContentType = new("application/json");
+            request.Content.Headers.ContentEncoding.Add("gzip");
+            using var response = await Client.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            status = response.StatusCode;
+            if (status is not (HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError))
+            {
+                break;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(attempt * RetrySeconds), cancellationToken);
+        }
+
+        return $"HTTP {(int)status}";
+    }
+
+    /// <summary>Writes the monitor request.</summary>
+    /// <param name="writer">The request body.</param>
+    /// <param name="destination">Where to publish.</param>
+    /// <param name="manifest">The project.</param>
+    /// <param name="graph">Its packages.</param>
+    private static void WriteRequest(Utf8JsonWriter writer, SnykDestination destination, SnykManifest manifest, MergedGraph graph)
+    {
+        writer.WriteStartObject();
+        writer.WriteStartObject("meta");
+        writer.WriteString("method", "cli");
+        writer.WriteString("id", destination.Repository);
+        writer.WriteString(NameProperty, destination.Repository);
+        writer.WriteString("projectName", destination.Repository);
+        writer.WriteString(VersionProperty, RootVersion);
+        if (GetEnvironmentVariable("SNYK_CFG_ORG") is { Length: > 0 } organisation)
+        {
+            writer.WriteString("org", organisation);
+        }
+
+        writer.WriteString("pluginName", $"snyk-{manifest.PackageManager}-plugin");
+        writer.WriteBoolean("monitorGraph", true);
+        writer.WriteBoolean("ci", true);
+        writer.WriteEndObject();
+        writer.WritePropertyName("depGraphJSON");
+        graph.Write(writer, manifest.PackageManager, destination.Repository);
+        writer.WriteStartObject("target");
+        writer.WriteString("remoteUrl", destination.RemoteUrl);
+        writer.WriteEndObject();
+        writer.WriteString("targetFile", manifest.Path);
+        writer.WriteString("targetReference", destination.Reference);
+        writer.WriteEndObject();
+    }
+
     /// <summary>Matches terminal colour and cursor codes in Snyk's output.</summary>
     [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
     private static partial Regex AnsiEscape();
+
+    /// <summary>The union of the dependency graphs of every target framework of one project file.</summary>
+    private sealed class MergedGraph
+    {
+        /// <summary>Packages by package ID; two versions of a package are two entries.</summary>
+        private readonly SortedDictionary<string, SnykPackage> _packages = new(StringComparer.Ordinal);
+
+        /// <summary>Dependencies by node ID, which is the package ID for every node but the root.</summary>
+        private readonly SortedDictionary<string, SortedSet<string>> _dependencies = new(StringComparer.Ordinal);
+
+        /// <summary>Adds the packages and edges of one target framework.</summary>
+        /// <param name="graph">A dependency graph.</param>
+        internal void Add(JsonElement graph)
+        {
+            var tree = graph.GetProperty(GraphProperty);
+            var rootNode = tree.GetProperty("rootNodeId").GetString()!;
+            var packageByNode = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var node in tree.GetProperty(NodesProperty).EnumerateArray())
+            {
+                packageByNode[node.GetProperty(NodeIdProperty).GetString()!] = node.GetProperty(PackageIdProperty).GetString()!;
+            }
+
+            AddPackages(graph, packageByNode[rootNode]);
+            foreach (var node in tree.GetProperty(NodesProperty).EnumerateArray())
+            {
+                var nodeId = node.GetProperty(NodeIdProperty).GetString()!;
+                AddEdges(nodeId == rootNode ? RootNode : packageByNode[nodeId], node, packageByNode);
+            }
+        }
+
+        /// <summary>Writes the merged graph in Snyk's dependency graph format.</summary>
+        /// <param name="writer">The request body.</param>
+        /// <param name="packageManager">The package manager.</param>
+        /// <param name="rootName">The name of the project's own package.</param>
+        internal void Write(Utf8JsonWriter writer, string packageManager, string rootName)
+        {
+            var rootPackage = $"{rootName}@{RootVersion}";
+            writer.WriteStartObject();
+            writer.WriteString("schemaVersion", "1.2.0");
+            writer.WriteStartObject(PackageManagerProperty);
+            writer.WriteString(NameProperty, packageManager);
+            writer.WriteEndObject();
+            writer.WriteStartArray("pkgs");
+            WritePackage(writer, rootPackage, new(rootName, RootVersion));
+            foreach (var (id, package) in _packages)
+            {
+                WritePackage(writer, id, package);
+            }
+
+            writer.WriteEndArray();
+            WriteNodes(writer, rootPackage);
+            writer.WriteEndObject();
+        }
+
+        /// <summary>Writes one entry of the package list.</summary>
+        /// <param name="writer">The request body.</param>
+        /// <param name="id">The package ID.</param>
+        /// <param name="package">The package.</param>
+        private static void WritePackage(Utf8JsonWriter writer, string id, SnykPackage package)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", id);
+            writer.WriteStartObject("info");
+            writer.WriteString(NameProperty, package.Name);
+            writer.WriteString(VersionProperty, package.Version);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        /// <summary>Records every package of a graph except the project's own.</summary>
+        /// <param name="graph">A dependency graph.</param>
+        /// <param name="rootPackage">The project's own package ID.</param>
+        private void AddPackages(JsonElement graph, string rootPackage)
+        {
+            foreach (var package in graph.GetProperty("pkgs").EnumerateArray())
+            {
+                var id = package.GetProperty("id").GetString()!;
+                if (id == rootPackage)
+                {
+                    continue;
+                }
+
+                var info = package.GetProperty("info");
+                _packages[id] = new(info.GetProperty(NameProperty).GetString()!, info.GetProperty(VersionProperty).GetString()!);
+            }
+        }
+
+        /// <summary>Adds one node's dependencies to the merged node.</summary>
+        /// <param name="from">The merged node ID.</param>
+        /// <param name="node">The graph node.</param>
+        /// <param name="packageByNode">The package ID of each node in the graph.</param>
+        private void AddEdges(string from, JsonElement node, Dictionary<string, string> packageByNode)
+        {
+            if (!_dependencies.TryGetValue(from, out var dependencies))
+            {
+                dependencies = new(StringComparer.Ordinal);
+                _dependencies.Add(from, dependencies);
+            }
+
+            foreach (var dependency in node.GetProperty("deps").EnumerateArray())
+            {
+                _ = dependencies.Add(packageByNode[dependency.GetProperty(NodeIdProperty).GetString()!]);
+            }
+        }
+
+        /// <summary>Writes the merged nodes.</summary>
+        /// <param name="writer">The request body.</param>
+        /// <param name="rootPackage">The project's own package ID.</param>
+        private void WriteNodes(Utf8JsonWriter writer, string rootPackage)
+        {
+            writer.WriteStartObject(GraphProperty);
+            writer.WriteString("rootNodeId", RootNode);
+            writer.WriteStartArray(NodesProperty);
+            foreach (var (node, dependencies) in _dependencies)
+            {
+                writer.WriteStartObject();
+                writer.WriteString(NodeIdProperty, node);
+                writer.WriteString(PackageIdProperty, node is RootNode ? rootPackage : node);
+                writer.WriteStartArray("deps");
+                foreach (var dependency in dependencies)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString(NodeIdProperty, dependency);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+    }
+
+    /// <summary>Where a repository's dependency projects are published.</summary>
+    /// <param name="Repository">The <c>owner/name</c> that starts every project name.</param>
+    /// <param name="RemoteUrl">The repository address that identifies the Snyk target.</param>
+    /// <param name="Reference">The target reference.</param>
+    internal sealed record SnykDestination(string Repository, string RemoteUrl, string Reference);
+
+    /// <summary>Identifies one Snyk project.</summary>
+    /// <param name="PackageManager">The package manager Snyk resolved, such as <c>nuget</c>.</param>
+    /// <param name="Path">The project file relative to the repository root, with forward slashes.</param>
+    private sealed record SnykManifest(string PackageManager, string Path);
+
+    /// <summary>A package in a dependency graph.</summary>
+    /// <param name="Name">The package name.</param>
+    /// <param name="Version">The package version.</param>
+    private sealed record SnykPackage(string Name, string Version);
 }
