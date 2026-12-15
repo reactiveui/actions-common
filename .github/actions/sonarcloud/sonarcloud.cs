@@ -74,6 +74,9 @@ internal static partial class Program
                 $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}",
                 "/d:sonar.scanner.skipJreProvisioning=true",
 
+                // The end step fails when the quality gate fails, so ci-result alone covers SonarCloud and a ruleset needs no separate SonarCloud status.
+                "/d:sonar.qualitygate.wait=true",
+
                 // Analyzers a project wants already run in its own build and fail it there; Sonar re-reporting them only adds noise.
                 "/d:sonar.cs.roslyn.ignoreIssues=true",
                 "/d:sonar.vbnet.roslyn.ignoreIssues=true",

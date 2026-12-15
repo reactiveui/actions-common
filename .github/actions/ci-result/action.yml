@@ -1,0 +1,24 @@
+name: CI result
+description: Fail when any job a workflow waits for failed or was cancelled. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
+
+inputs:
+  needs:
+    description: 'The needs context of the calling job, passed through the toJSON function.'
+    required: true
+  fail-on-skipped:
+    description: 'Also fail when a job was skipped. Use it when every job must run.'
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Fail when a job failed or was cancelled
+      if: contains(fromJSON(inputs.needs).*.result, 'failure') || contains(fromJSON(inputs.needs).*.result, 'cancelled')
+      shell: bash
+      run: exit 1
+
+    - name: Fail when a job was skipped
+      if: inputs.fail-on-skipped == 'true' && contains(fromJSON(inputs.needs).*.result, 'skipped')
+      shell: bash
+      run: exit 1

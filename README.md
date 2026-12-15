@@ -61,7 +61,8 @@ ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main
 | `dotnet-test` | Runs tests on Microsoft Testing Platform and uploads coverage. |
 | `minver` | Sets the version from git tags. |
 | `compute-version-and-tag` | Works out the next release version. |
-| `sonarcloud` | Begins and ends a SonarCloud scan. |
+| `sonarcloud` | Begins and ends a SonarCloud scan. The end step waits for the quality gate, so a failing gate fails the build. |
+| `ci-result` | The single check a branch ruleset requires. It fails when any job the workflow waits for failed or was cancelled. |
 | `android-emulator-test` | Runs a test project on an Android emulator. Linux x64 only. |
 | `apple-simulator-test` | Runs a test project on an iOS or tvOS simulator. macOS only. |
 | `certum-sign` | Signs `.nupkg` files with SafeSign and verifies them. |
