@@ -298,8 +298,9 @@ jobs:
     # Runs even when only .github changed: SonarCloud also analyses the workflows, and repositories that require its
     # check would otherwise block a workflow-only pull request. always() lets it still run when tests are off or a
     # build leg failed and skipped collect-coverage.
+    # A merge queue run only re-tests the combined change; SonarCloud already analysed each pull request.
     if: >-
-      ${{ always() && !cancelled() && needs.changes.result == 'success' &&
+      ${{ always() && !cancelled() && github.event_name != 'merge_group' && needs.changes.result == 'success' &&
       needs.changes.outputs.sonar-configured == 'true' }}
     runs-on: ${{ needs.changes.outputs.analysis-runner }}
     permissions:
@@ -591,7 +592,7 @@ jobs:
     # Fork pull requests get no CODECOV_TOKEN, so only the merge runs for them.
     steps:
       - name: Checkout for Codecov
-        if: inputs.uploadCodecov && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
+        if: inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -622,13 +623,13 @@ jobs:
           path: ./.collect
 
       - name: Setup .NET Environment
-        if: inputs.uploadCodecov && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
+        if: inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
       - name: Upload to Codecov
-        if: inputs.uploadCodecov && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
+        if: inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
         uses: $/.github/actions/codecov-upload
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
