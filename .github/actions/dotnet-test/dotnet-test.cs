@@ -43,12 +43,12 @@ internal static partial class Program
             return UsageError;
         }
 
-        if (!TryEnterWorkspaceFolder(srcFolder))
+        if (WorkspaceFolder(srcFolder) is not { } folder)
         {
             return UsageError;
         }
 
-        if (!File.Exists("testconfig.json"))
+        if (!File.Exists(Path.Combine(folder, "testconfig.json")))
         {
             Console.WriteLine(
                 $"::error::MTP requires '{srcFolder}/testconfig.json' (manages coverage and execution). "
@@ -56,7 +56,7 @@ internal static partial class Program
             return Failure;
         }
 
-        var solutionPath = solutionFile is not "" ? solutionFile : FindSolution();
+        var solutionPath = solutionFile is not "" ? Path.GetFullPath(solutionFile, folder) : FindSolution(folder);
         string[] solution = solutionPath is null ? [] : [SolutionOption, solutionPath];
 
         var patterns = testProjects.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -79,9 +79,14 @@ internal static partial class Program
         var options = RunOptions(detailedLogging, testTimeout, collectCrashDumps);
 
         // No --results-directory: parallel test hosts sharing one directory collide on log_<ts>.diag names.
-        return Process.Run(
-            "dotnet",
-            ["test", .. solution, "--no-build", "--configuration", configuration, .. options, "--coverage", "--coverage-output-format", "cobertura"]).ExitCode;
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = folder, UseShellExecute = false };
+        string[] arguments = ["test", .. solution, "--no-build", "--configuration", configuration, .. options, "--coverage", "--coverage-output-format", "cobertura"];
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return Process.Run(start).ExitCode;
     }
 
     /// <summary>Chooses the optional test run arguments.</summary>
@@ -208,14 +213,15 @@ internal static partial class Program
         return projects;
     }
 
-    /// <summary>Finds the solution in the current folder, preferring .slnx over .sln.</summary>
+    /// <summary>Finds the solution in the source folder, preferring .slnx over .sln.</summary>
+    /// <param name="folder">The source folder.</param>
     /// <returns>The first solution in ordinal order, or null when there is none.</returns>
-    private static string? FindSolution()
+    private static string? FindSolution(string folder)
     {
         foreach (var pattern in (ReadOnlySpan<string>)["*.slnx", "*.sln"])
         {
             string? first = null;
-            foreach (var file in Directory.EnumerateFiles(".", pattern, SolutionSearch))
+            foreach (var file in Directory.EnumerateFiles(folder, pattern, SolutionSearch))
             {
                 if (first is null || string.CompareOrdinal(file, first) < 0)
                 {
@@ -237,10 +243,10 @@ internal static partial class Program
     [GeneratedRegex("^Project\\(\"[^\"]*\"\\)\\s*=\\s*\"[^\"]*\",\\s*\"([^\"]+\\.[a-z]+proj)\"", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
     private static partial Regex SlnProject();
 
-    /// <summary>Makes a folder inside the workspace the current directory.</summary>
+    /// <summary>Resolves a folder inside the workspace.</summary>
     /// <param name="relative">The folder, relative to GITHUB_WORKSPACE.</param>
-    /// <returns>Whether the folder is inside the workspace.</returns>
-    private static bool TryEnterWorkspaceFolder(string relative)
+    /// <returns>The full folder path, or null if it is outside the workspace.</returns>
+    private static string? WorkspaceFolder(string relative)
     {
         var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         var folder = Path.GetFullPath(relative, workspace);
@@ -248,11 +254,10 @@ internal static partial class Program
         if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
         {
             Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
-            return false;
+            return null;
         }
 
-        Directory.SetCurrentDirectory(folder);
-        return true;
+        return folder;
     }
 
     /// <summary>Source-generated JSON metadata for solution filters.</summary>

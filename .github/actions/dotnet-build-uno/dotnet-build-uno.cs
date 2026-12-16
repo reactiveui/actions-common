@@ -22,11 +22,10 @@ internal static partial class Program
     {
         if (args is ["restore", var restoreFolder, var restoreConfiguration, var restoreSolution])
         {
-            Directory.SetCurrentDirectory(Path.Combine(GetEnvironmentVariable("GITHUB_WORKSPACE")!, restoreFolder));
-            return Process.Run(
-                "dotnet",
+            return WorkspaceFolder(restoreFolder) is not { } restoreDirectory ? UsageError : RunCommand(
+                new("dotnet") { WorkingDirectory = restoreDirectory, UseShellExecute = false },
                 ["restore", $"-p:Configuration={restoreConfiguration}",
-                    .. Option(string.Empty, restoreSolution)]).ExitCode;
+                    .. Option(string.Empty, restoreSolution)]);
         }
 
         if (args is not ["build", var srcFolder, var configuration, var solutionFile, var packageOutput])
@@ -36,13 +35,43 @@ internal static partial class Program
             return UsageError;
         }
 
-        Directory.SetCurrentDirectory(Path.Combine(GetEnvironmentVariable("GITHUB_WORKSPACE")!, srcFolder));
-        return Process.Run(
-            "msbuild",
+        return WorkspaceFolder(srcFolder) is not { } sourceDirectory ? UsageError : RunCommand(
+            new("msbuild") { WorkingDirectory = sourceDirectory, UseShellExecute = false },
             ["/t:build,pack", "/nowarn:MSB4011", "/maxcpucount",
                 "/p:NoPackageAnalysis=true", "/verbosity:minimal", $"/p:Configuration={configuration}",
                 .. Option("/p:PackageOutputPath=", packageOutput), .. Option(string.Empty, solutionFile),
-            ]).ExitCode;
+            ]);
+    }
+
+    /// <summary>Resolves a folder inside the checkout.</summary>
+    /// <param name="relative">The folder relative to the checkout.</param>
+    /// <returns>The full folder path, or null if it is outside the checkout.</returns>
+    private static string? WorkspaceFolder(string relative)
+    {
+        var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
+        var folder = Path.GetFullPath(relative, workspace);
+        var inside = Path.GetRelativePath(workspace, folder);
+        if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
+        {
+            Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
+            return null;
+        }
+
+        return folder;
+    }
+
+    /// <summary>Runs the child process with each option as a separate argument.</summary>
+    /// <param name="start">The child process settings.</param>
+    /// <param name="arguments">The executable arguments.</param>
+    /// <returns>The exit code.</returns>
+    private static int RunCommand(ProcessStartInfo start, string[] arguments)
+    {
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return Process.Run(start).ExitCode;
     }
 
     /// <summary>Builds an argument, leaving it out when the value is empty.</summary>

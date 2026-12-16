@@ -17,6 +17,8 @@ const int UsageError = 2;
 
 const int ScanTimeoutMinutes = 45;
 
+const int OutputTimeoutSeconds = 30;
+
 const string NuGet = "nuget";
 
 const string Code = "code";
@@ -29,161 +31,243 @@ const string Container = "container";
 
 const string Image = "snyk-scan:ci";
 
-if (args is not [var mode, var target, var option, var directory, var skipReason])
+if (args is not [var scanMode, var scanTarget, var scanOption, var scanDirectory, var scanSkipReason])
 {
     Console.WriteLine("::error::Expected the scan mode, target, option, directory and skip reason.");
     return UsageError;
 }
 
-var title = mode switch
+var scans = new List<(string Mode, string Target, string Option, string Directory, string SkipReason)>();
+
+if (scanMode is "batch")
 {
-    NuGet => "NuGet vulnerabilities and licenses",
-    Code => "Source code",
-    Secrets => "Hardcoded secrets",
-    Infrastructure => "Infrastructure as code",
-    Container => "Container image",
-    _ => throw new ArgumentException("Unknown Snyk scan mode.", nameof(mode)),
-};
+    if (GetEnvironmentVariable("SNYK_SCAN_DEPENDENCIES") is "true")
+    {
+        scans.Add((NuGet, scanTarget, scanOption, scanDirectory, scanSkipReason));
+    }
 
-using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(ScanTimeoutMinutes));
+    if (GetEnvironmentVariable("SNYK_SCAN_REPOSITORY") is "true")
+    {
+        var codeSkip = GetEnvironmentVariable("SNYK_CODE_ENABLED") is "false" ? "Snyk Code is disabled for this repository." : string.Empty;
+        var secretsSkip = GetEnvironmentVariable("SNYK_SECRETS_ENABLED") is "true" ? string.Empty : "Snyk Secrets is not enabled for this repository.";
+        var iacPath = GetEnvironmentVariable("SNYK_IAC_PATH");
+        var iacSkip = string.IsNullOrEmpty(iacPath) && GetEnvironmentVariable("SNYK_HAS_TERRAFORM") is not "true"
+            ? "No Terraform files or configured IaC path."
+            : string.Empty;
 
-var cancellationToken = timeout.Token;
+        scans.Add((Code, ".", string.Empty, ".", codeSkip));
+        scans.Add((Secrets, ".", string.Empty, ".", secretsSkip));
+        scans.Add((Infrastructure, $"./{(string.IsNullOrEmpty(iacPath) ? "." : iacPath)}", string.Empty, ".", iacSkip));
+    }
 
-var showDetails = mode is not Secrets;
+    if (GetEnvironmentVariable("SNYK_SCAN_CONTAINER") is "true")
+    {
+        var containerContext = GetEnvironmentVariable("SNYK_CONTAINER_CONTEXT");
+        var dockerfile = GetEnvironmentVariable("SNYK_CONTAINER_DOCKERFILE");
+        var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
+        var containerSkip = string.IsNullOrEmpty(dockerfile) && !File.Exists(Path.Combine(workspace, "Dockerfile"))
+            ? "No Dockerfile."
+            : string.Empty;
 
-var commentPath = GetEnvironmentVariable("SNYK_PR_COMMENT") is "true" && GetEnvironmentVariable("RUNNER_TEMP") is { Length: > 0 } runnerTemp
-    ? Path.Combine(runnerTemp, "snyk-pr-report", $"{mode}.md")
-    : null;
-
-if (skipReason.Length > 0)
+        scans.Add((Container, $"./{(string.IsNullOrEmpty(containerContext) ? "." : containerContext)}",
+            $"./{(string.IsNullOrEmpty(dockerfile) ? "Dockerfile" : dockerfile)}", ".", containerSkip));
+    }
+}
+else
 {
-    await Program.WriteSummaryAsync(title, ($"Skipped: {skipReason}", null), null, showDetails, false, ("⚪ Skipped", commentPath), cancellationToken);
-    return 0;
+    scans.Add((scanMode, scanTarget, scanOption, scanDirectory, scanSkipReason));
 }
 
-var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
+var findings = false;
 
-var workingDirectory = Path.GetFullPath(directory, workspace);
-
-var reportReference = GetEnvironmentVariable("SNYK_REPORT_REF") ?? string.Empty;
-
-var repository = GetEnvironmentVariable("GITHUB_REPOSITORY") ?? string.Empty;
-
-var server = GetEnvironmentVariable("GITHUB_SERVER_URL") ?? "https://github.com";
-
-var remoteRepository = $"--remote-repo-url={server}/{repository}";
-
-var publish = reportReference.Length > 0;
-
-var monitor = mode is NuGet or Container;
-
-var reportPath = Path.Combine(Path.GetTempPath(), $"snyk-{Guid.NewGuid():N}.sarif");
-
-if (mode is Container)
+foreach (var scan in scans)
 {
-    var build = Program.Command("docker", workingDirectory, ["build", "--file", option, "--tag", Image, target]);
+    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(ScanTimeoutMinutes));
+    findings |= await ScanAsync(scan.Mode, scan.Target, scan.Option, scan.Directory, scan.SkipReason, timeout.Token);
+}
+
+if (!findings)
+{
+    return Program.NoFindings;
+}
+
+if (GetEnvironmentVariable("GITHUB_OUTPUT") is { Length: > 0 } outputPath)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(OutputTimeoutSeconds));
+    await File.AppendAllLinesAsync(outputPath, ["findings=true"], timeout.Token);
+}
+
+Console.WriteLine("::error::Snyk reported findings. See the scan summaries.");
+
+return Program.HasFindings;
+
+static async Task<bool> ScanAsync(string mode, string target, string option, string directory, string skipReason, CancellationToken cancellationToken)
+{
+    var (title, showDetails) = DescribeScan(mode);
+    var commentPath = ScanCommentPath(mode);
+
+    if (skipReason.Length > 0)
+    {
+        await Program.WriteSummaryAsync(title, ($"Skipped: {skipReason}", null), null, showDetails, false, ("⚪ Skipped", commentPath), cancellationToken);
+        return false;
+    }
+
+    var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
+    var workingDirectory = Path.GetFullPath(directory, workspace);
+    var destination = GetSnykDestination();
+    var reportPath = Path.Combine(Path.GetTempPath(), $"snyk-{Guid.NewGuid():N}.sarif");
+
+    if (mode is Container && await BuildContainerAsync(workingDirectory, option, target, cancellationToken) is not 0 and var buildExitCode)
+    {
+        var buildStatus = $"Image build failed (exit {buildExitCode}). The docker build output is in the job log.";
+        await Program.WriteSummaryAsync(title, (buildStatus, null), null, showDetails, true, ("🟠 Scan failed", commentPath), cancellationToken);
+        return false;
+    }
+
+    var scanArguments = CreateScanArguments(mode, target, option, reportPath, destination);
+
+    try
+    {
+        // The secrets scan echoes nothing, so credential text and source snippets never reach the log.
+        var (exitCode, failure) = await Program.RunSnykAsync(workingDirectory, scanArguments, showDetails, cancellationToken);
+        var (status, badge, warning) = DescribeScanResult(exitCode);
+        var (publicationStatus, publicationFailure, uploaded) = await PublishScanAsync(
+            mode,
+            exitCode,
+            scanArguments,
+            workingDirectory,
+            workspace,
+            destination,
+            cancellationToken);
+
+        await Program.WriteSummaryAsync(
+            title,
+            (status + publicationStatus, failure ?? publicationFailure),
+            reportPath,
+            showDetails,
+            warning || !uploaded,
+            (badge, commentPath),
+            cancellationToken);
+        return exitCode is Program.HasFindings;
+    }
+    finally
+    {
+        File.Delete(reportPath);
+    }
+}
+
+static SnykDestination GetSnykDestination()
+{
+    var reportReference = GetEnvironmentVariable("SNYK_REPORT_REF") ?? string.Empty;
+    var repository = GetEnvironmentVariable("GITHUB_REPOSITORY") ?? string.Empty;
+    var server = GetEnvironmentVariable("GITHUB_SERVER_URL") ?? "https://github.com";
+    return new(repository, $"{server}/{repository}", reportReference);
+}
+
+static string? ScanCommentPath(string mode) =>
+    GetEnvironmentVariable("SNYK_PR_COMMENT") is "true" && GetEnvironmentVariable("RUNNER_TEMP") is { Length: > 0 } runnerTemp
+        ? Path.Combine(runnerTemp, "snyk-pr-report", $"{mode}.md")
+        : null;
+
+static (string Title, bool ShowDetails) DescribeScan(string mode) =>
+    mode switch
+    {
+        NuGet => ("NuGet vulnerabilities and licenses", true),
+        Code => ("Source code", true),
+        Secrets => ("Hardcoded secrets", false),
+        Infrastructure => ("Infrastructure as code", true),
+        Container => ("Container image", true),
+        _ => throw new ArgumentException("Unknown Snyk scan mode.", nameof(mode)),
+    };
+
+static (string Status, string Badge, bool Warning) DescribeScanResult(int exitCode) =>
+    exitCode switch
+    {
+        Program.NoFindings => ("Completed. No findings.", "🟢 No findings", false),
+        Program.HasFindings => ("Completed with findings.", "🔴 Findings", true),
+        Program.NothingToScan => ("Nothing to scan. Snyk found no supported files.", "⚪ Nothing to scan", false),
+        _ => ($"Scan or report failed (exit {exitCode}).", "🟠 Scan failed", true),
+    };
+
+static async Task<int> BuildContainerAsync(string workingDirectory, string dockerfile, string context, CancellationToken cancellationToken)
+{
+    var build = Program.Command("docker", workingDirectory, ["build", "--file", dockerfile, "--tag", Image, context]);
     _ = build.Environment.Remove("SNYK_TOKEN");
     _ = build.Environment.Remove("SNYK_CFG_ORG");
     var result = await Process.RunAsync(build, cancellationToken);
-    if (result.ExitCode is not 0)
+    return result.ExitCode;
+}
+
+static List<string> CreateScanArguments(string mode, string target, string option, string reportPath, SnykDestination destination)
+{
+    List<string> scanArguments = mode switch
     {
-        var buildStatus = $"Image build failed (exit {result.ExitCode}). The docker build output is in the job log.";
-        await Program.WriteSummaryAsync(title, (buildStatus, null), null, showDetails, true, ("🟠 Scan failed", commentPath), cancellationToken);
-        return 0;
+        NuGet => ["test", target, "--dotnet-runtime-resolution"],
+        Container => [Container, "test", Image, $"--file={option}"],
+        _ => [mode, "test", target],
+    };
+
+    if (mode is NuGet && option.Length > 0)
+    {
+        scanArguments.Add($"--dotnet-target-framework={option}");
     }
-}
 
-List<string> scanArguments = mode switch
-{
-    NuGet => ["test", target, "--fail-fast", "--dotnet-runtime-resolution"],
-    Container => [Container, "test", Image, $"--file={option}"],
-    _ => [mode, "test", target],
-};
-
-if (mode is NuGet && option.Length > 0)
-{
-    scanArguments.Add($"--dotnet-target-framework={option}");
-}
-
-if (publish && !monitor)
-{
-    scanArguments.AddRange(["--report", $"--target-reference={reportReference}"]);
-    if (mode is Code or Infrastructure)
+    if (destination.Reference.Length > 0 && mode is not (NuGet or Container))
     {
         // Use the same target key as NuGet. A target name can override the URL.
-        scanArguments.Add(remoteRepository);
-    }
-
-    if (mode is Code)
-    {
-        scanArguments.Add($"--project-name={repository}");
-    }
-    else if (mode is Secrets)
-    {
-        scanArguments.Add($"--target-name={repository}");
-    }
-}
-
-scanArguments.Add($"--sarif-file-output={reportPath}");
-
-try
-{
-    // The secrets scan echoes nothing, so credential text and source snippets never reach the log.
-    var (exitCode, failure) = await Program.RunSnykAsync(workingDirectory, scanArguments, showDetails, cancellationToken);
-
-    var status = exitCode switch
-    {
-        Program.NoFindings => "Completed. No findings.",
-        Program.HasFindings => "Completed with findings.",
-        Program.NothingToScan => "Nothing to scan. Snyk found no supported files.",
-        _ => $"Scan or report failed (exit {exitCode}).",
-    };
-
-    var badge = exitCode switch
-    {
-        Program.NoFindings => "🟢 No findings",
-        Program.HasFindings => "🔴 Findings",
-        Program.NothingToScan => "⚪ Nothing to scan",
-        _ => "🟠 Scan failed",
-    };
-
-    var warning = exitCode is not (Program.NoFindings or Program.NothingToScan);
-    if (publish && exitCode is Program.NoFindings or Program.HasFindings)
-    {
-        var success = " Published to Snyk.";
-        var uploaded = true;
-        if (mode is NuGet)
+        var remoteRepository = $"--remote-repo-url={destination.RemoteUrl}";
+        string[] targetArguments = mode switch
         {
-            var graphs = Program.Command("snyk", workingDirectory, [.. scanArguments[..^1], "--print-graph"]);
-            var destination = new SnykDestination(repository, $"{server}/{repository}", reportReference);
-            var (published, publishFailure) = await Program.PublishDependenciesAsync(graphs, workspace, destination, cancellationToken);
-            success = $" Published {published} Snyk projects, one per project file.";
-            uploaded = publishFailure is null;
-            failure ??= publishFailure;
-        }
-        else if (monitor)
-        {
-            scanArguments.RemoveAt(scanArguments.Count - 1);
-            scanArguments[1] = "monitor";
-            scanArguments.Add($"--target-reference={reportReference}");
-            scanArguments.Add($"--project-name={repository}");
-            var (monitorExitCode, monitorFailure) = await Program.RunSnykAsync(workingDirectory, scanArguments, true, cancellationToken);
-            uploaded = monitorExitCode is Program.NoFindings;
-            failure ??= monitorFailure;
-        }
-
-        status += uploaded ? success : " Snyk publication failed.";
-        warning |= !uploaded;
+            Code => [remoteRepository, $"--project-name={destination.Repository}"],
+            Infrastructure => [remoteRepository],
+            _ => [$"--target-name={destination.Repository}"],
+        };
+        scanArguments.AddRange(["--report", $"--target-reference={destination.Reference}", .. targetArguments]);
     }
 
-    await Program.WriteSummaryAsync(title, (status, failure), reportPath, showDetails, warning, (badge, commentPath), cancellationToken);
-}
-finally
-{
-    File.Delete(reportPath);
+    scanArguments.Add($"--sarif-file-output={reportPath}");
+
+    return scanArguments;
 }
 
-return 0;
+static async Task<(string Status, string? Failure, bool Uploaded)> PublishScanAsync(
+    string mode,
+    int scanExitCode,
+    List<string> scanArguments,
+    string workingDirectory,
+    string workspace,
+    SnykDestination destination,
+    CancellationToken cancellationToken)
+{
+    const string Published = " Published to Snyk.";
+    const string PublicationFailed = " Snyk publication failed.";
+
+    if (destination.Reference.Length == 0 || scanExitCode is not (Program.NoFindings or Program.HasFindings))
+    {
+        return (string.Empty, null, true);
+    }
+
+    if (mode is NuGet)
+    {
+        var graphs = Program.Command("snyk", workingDirectory, [.. scanArguments[..^1], "--print-graph"]);
+        var (published, failure) = await Program.PublishDependenciesAsync(graphs, workspace, destination, cancellationToken);
+        return failure is null
+            ? ($" Published {published} Snyk projects, one per project file.", null, true)
+            : (PublicationFailed, failure, false);
+    }
+
+    if (mode is not Container)
+    {
+        return (Published, null, true);
+    }
+
+    scanArguments.RemoveAt(scanArguments.Count - 1);
+    scanArguments[1] = "monitor";
+    scanArguments.Add($"--target-reference={destination.Reference}");
+    scanArguments.Add($"--project-name={destination.Repository}");
+    var (monitorExitCode, monitorFailure) = await Program.RunSnykAsync(workingDirectory, scanArguments, true, cancellationToken);
+    return monitorExitCode is Program.NoFindings ? (Published, null, true) : (PublicationFailed, monitorFailure, false);
+}
 
 /// <summary>Runs scan tools and renders their results as GitHub job output.</summary>
 internal static partial class Program

@@ -495,21 +495,16 @@ internal static partial class Program
         return new(
             entries,
             catalog.Config["updateBranch"]?.GetValue<string>() ?? "release-train/dependencies",
-            Minutes(timeouts, "checksMinutes", DefaultWaitMinutes),
-            Minutes(timeouts, "releaseMinutes", DefaultReleaseMinutes),
-            Minutes(timeouts, "nugetMinutes", DefaultWaitMinutes));
+            TimeoutMinutes(timeouts["checksMinutes"], DefaultWaitMinutes),
+            TimeoutMinutes(timeouts["releaseMinutes"], DefaultReleaseMinutes),
+            TimeoutMinutes(timeouts["nugetMinutes"], DefaultWaitMinutes));
     }
 
-    /// <summary>Reads a timeout from the config.</summary>
-    /// <param name="timeouts">The timeouts section.</param>
-    /// <param name="key">The timeout name.</param>
-    /// <param name="fallback">The minutes when the config sets none.</param>
-    /// <returns>The minutes.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Minutes(
-        JsonObject timeouts,
-        string key,
-        int fallback) => timeouts[key]?.GetValue<int>() ?? fallback;
+    /// <summary>Reads the configured timeout in minutes.</summary>
+    /// <param name="value">The configured timeout value.</param>
+    /// <param name="fallback">The minutes to use when no value is set.</param>
+    /// <returns>The timeout in minutes.</returns>
+    private static int TimeoutMinutes(JsonNode? value, int fallback) => value?.GetValue<int>() ?? fallback;
 
     /// <summary>Renders the plan as a Markdown table.</summary>
     /// <param name="request">The workflow inputs.</param>
