@@ -1,10 +1,25 @@
+<div align="center">
+
 # actions-common
 
-Shared GitHub Actions workflows and composite actions for every ReactiveUI repository.
+[![Build](https://img.shields.io/github/actions/workflow/status/reactiveui/actions-common/ci.yml?branch=main&label=build&logo=githubactions&logoColor=white)](https://github.com/reactiveui/actions-common/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/reactiveui/actions-common?color=blue)](LICENSE)
+[![Discussions](https://img.shields.io/badge/discussions-ask%20a%20question-8A2BE2?logo=github&logoColor=white)](https://github.com/reactiveui/ReactiveUI/discussions)
 
-## Calling a workflow
+</div>
+
+## What is actions-common?
+
+This repository provides the workflows ReactiveUI projects share for builds, tests, code scans, benchmarks, and releases. Composite actions package steps that workflows can reuse.
+
+## Quick start
+
+Call a reusable workflow from a job in your repository. Pin it to a commit SHA on `main`. Renovate updates that pin. The workflow files list their inputs and secrets.
 
 ```yaml
+name: CI
+on: [push, pull_request]
+
 jobs:
   build:
     permissions:
@@ -14,91 +29,46 @@ jobs:
       security-events: write
     uses: reactiveui/actions-common/.github/workflows/workflow-common-setup-and-build.yml@<sha> # main
     with:
-      installWorkloads: true
+      solutionFile: MyProject.slnx
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
       SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 ```
 
-Pin a commit SHA on `main`. Renovate updates the pin. Each input has a `description` in its workflow file.
-ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main/.github/workflows/ci-build.yml) is a working example.
-
-## Reusable workflows
+## Workflows
 
 | Workflow | What it does |
-|---|---|
-| `workflow-common-setup-and-build.yml` | Builds and tests on Windows (x64 and Arm64) and Linux, plus macOS for macOS target frameworks. Uploads coverage to Codecov and runs CodeQL, Snyk and SonarCloud. |
-| `workflow-common-release.yml` | Picks the release version, builds, packs and signs. |
-| `workflow-common-release-unsigned.yml` | Builds and packs without signing. |
-| `workflow-common-create-release.yml` | Creates the GitHub release and its tag. |
-| `workflow-common-publish-github-packages.yml` | Pushes packages to GitHub Packages. |
-| `workflow-common-snyk.yml` | Runs the Snyk scans. |
-| `workflow-common-snyk-pr-comment.yml` | Posts one Snyk summary comment on a pull request. |
-| `workflow-common-scorecard.yml` | Runs OpenSSF Scorecard. |
-| `workflow-common-codeql.yml` | Runs CodeQL on C#, GitHub Actions and optionally JavaScript. |
-| `workflow-common-aot-smoke.yml` | Publishes and runs a native AOT test app on Windows and Linux, plus macOS for macOS targets. |
-| `workflow-common-benchmarks.yml` | Runs BenchmarkDotNet projects. |
-| `workflow-common-benchmarks-ab.yml` | Benchmarks two commits on one runner. |
-| `release-train.yml` | Releases several repositories in dependency order. Run it from this repository's Actions tab. |
-
-## Analysis
-
-- C# CodeQL and the reporting job use `analysisRunner`, which defaults to `windows-latest`. The other CodeQL scans use Ubuntu.
-- One job merges the platform coverage artifact and runs Codecov, SonarCloud and Snyk. Snyk can reuse the SonarCloud Release build for dependency publication.
-- On a Windows reporting runner, the Snyk container scan runs in the existing Ubuntu build. An explicit `SNYK_RUNS_ON` override uses a separate dependency job when its runner differs from `analysisRunner`.
-- SonarCloud runs when `SONAR_TOKEN` is passed. Snyk runs when `SNYK_TOKEN` and `SNYK_ORG_ID` are passed.
-- SonarCloud imports the merged coverage from the test runs.
-- Snyk findings are advisory and skip fork pull requests. Configure the scans with Actions variables: `SNYK_PROJECT_FILE`, `SNYK_TARGET_FRAMEWORK`, `SNYK_CODE_ENABLED`, `SNYK_SECRETS_ENABLED`, `SNYK_IAC_PATH`, `SNYK_CONTAINER_DOCKERFILE`, `SNYK_CONTAINER_CONTEXT`, `SNYK_API` and `SNYK_RUNS_ON`.
-- Only default branch runs publish to Snyk, so each repository keeps one set of projects. Pull requests are scanned and commented on, but never published. Those runs build the solution first and publish one dependency project per project file, holding the packages of every target framework. It is sent with the request the Snyk CLI uses, which is not part of Snyk's documented API.
+| --- | --- |
+| [Build and test](.github/workflows/workflow-common-setup-and-build.yml) | Builds and tests on Windows x64, Windows Arm64, and Linux. Adds macOS when the affected projects target Apple platforms. Merges coverage and runs Codecov, SonarCloud, Snyk, and CodeQL. |
+| [Native AOT smoke test](.github/workflows/workflow-common-aot-smoke.yml) | Publishes and runs a small Native AOT app on Windows and Linux, plus macOS when Apple targets are detected. |
+| [Apple API baselines](.github/workflows/workflow-common-publicapi-apple-baselines.yml) | Regenerates public API baselines for Apple target frameworks on macOS. |
+| [CodeQL](.github/workflows/workflow-common-codeql.yml) | Scans C#, GitHub Actions, and optionally JavaScript and TypeScript. |
+| [Snyk](.github/workflows/workflow-common-snyk.yml) and [PR comment](.github/workflows/workflow-common-snyk-pr-comment.yml) | Scans dependencies, source, secrets, infrastructure, and containers as configured. Findings fail the check after the scans finish. The PR comment still posts the report. |
+| [OpenSSF Scorecard](.github/workflows/workflow-common-scorecard.yml) | Checks the repository's supply-chain security practices. |
+| [Benchmarks](.github/workflows/workflow-common-benchmarks.yml) and [comparison](.github/workflows/workflow-common-benchmarks-ab.yml) | Runs BenchmarkDotNet. The comparison runs two commits on one runner. |
+| [Signed release](.github/workflows/workflow-common-release.yml) and [unsigned release](.github/workflows/workflow-common-release-unsigned.yml) | Chooses a version and builds NuGet packages. The signed workflow also signs them. |
+| [GitHub release](.github/workflows/workflow-common-create-release.yml) and [package publishing](.github/workflows/workflow-common-publish-github-packages.yml) | Creates a release and tag, or pushes packages to GitHub Packages. |
+| [Release train](.github/workflows/release-train.yml) | Releases repositories in the order defined by their dependencies in [release-train.json](build/release-train.json). |
+| [Lock inactive threads](.github/workflows/workflow-common-lock-threads.yml) | Locks inactive GitHub threads. |
 
 ## Composite actions
 
-| Action | What it does |
-|---|---|
-| `dotnet-environment` | Installs .NET, restores workloads and sets the version. |
-| `dotnet-build` | Restores and builds. |
-| `dotnet-build-uno` | Builds and packs an Uno solution with MSBuild. |
-| `dotnet-test` | Runs tests on Microsoft Testing Platform and uploads coverage. |
-| `minver` | Sets the version from git tags. |
-| `compute-version-and-tag` | Works out the next release version. |
-| `sonarcloud` | Begins and ends a SonarCloud scan. The end step waits for the quality gate, so a failing gate fails the build. |
-| `ci-result` | The single check a branch ruleset requires. It fails when any job the workflow waits for failed or was cancelled. |
-| `android-emulator-test` | Runs a test project on an Android emulator. Linux x64 only. |
-| `apple-simulator-test` | Runs a test project on an iOS or tvOS simulator. macOS only. |
-| `certum-sign` | Signs `.nupkg` files with SafeSign and verifies them. |
-| `dotnet-benchmarks` | Runs benchmark projects for the A/B workflow. |
-| `detect-changes` | Reports code, workflow and macOS changes, and picks the analysis runner. |
-| `validate-scripts` | Compiles every action script with warnings as errors. |
+| Area | What the [actions](.github/actions) do |
+| --- | --- |
+| .NET | `dotnet-environment` installs SDKs and restores workloads. `dotnet-build` builds with the .NET CLI. `dotnet-build-uno` builds Uno solutions with MSBuild. `dotnet-test` runs tests and collects coverage. |
+| Device tests | `android-emulator-test` runs tests on Android. `apple-simulator-test` runs tests on iOS or tvOS. `windows-app-runtime` installs the runtime WinUI tests need. |
+| Reporting | `codecov-upload` uploads coverage. `sonarcloud` runs the scanner and checks its quality gate. `snyk-scans` runs the enabled scans and saves the report. |
+| Versioning and releases | `minver` derives versions from Git tags. `compute-version-and-tag` picks the next release version. `certum-sign` signs NuGet packages with SafeSign. |
+| CI checks | `detect-changes` decides whether an Apple build is needed. `ci-result` combines job results into one required check. `validate-scripts` compiles the action scripts. |
 
-## Releases
+## Contribute
 
-- `bump`, `preRelease` or `versionOverride` picks the version. The tag is created last, at the built commit.
-- A repository with several package families gives each its own `minverTagPrefix`, `tagPrefix` and `artifactSuffix`.
-- Signing uses SafeSign with the `CERTUM_USER_ID`, `CERTUM_OTP_URI` and `CERTUM_CERT_FINGERPRINT` secrets.
-- The release train reads `build/release-train.json`. Start it with `targets`, then use `dryRun` to check the plan. It needs the `RELEASE_TRAIN_APP_CLIENT_ID` and `RELEASE_TRAIN_APP_PRIVATE_KEY` secrets, and its GitHub App installed on every listed repository.
+Workflow YAML wires jobs and steps together. Action logic lives in single-file C# apps beside each `action.yml`. The actions install the .NET 11 SDK and run those apps with `dotnet run --file`.
 
-## WinUI tests
-
-Set `installWindowsAppRuntime: true` to install the Windows App Runtime before the tests.
+Use `dotnet build path/to/action.cs` to compile an action script locally. See [AGENTS.md](AGENTS.md) for repository conventions and the [ReactiveUI contribution guide](https://www.reactiveui.net/contribute/) for how to contribute.
 
 ## Sponsors
 
-[JetBrains](https://www.jetbrains.com/) gives ReactiveUI's maintainers licences for its tools through its
-[open source support programme](https://www.jetbrains.com/community/opensource/).
-[Anthropic](https://www.anthropic.com/) supports them with [Claude](https://claude.com/) through
-[Claude for Open Source](https://claude.com/contact-sales/claude-for-oss).
-[OpenAI](https://openai.com/) supports them with [Codex](https://openai.com/codex/) through
-[Codex for Open Source](https://developers.openai.com/community/codex-for-oss).
-[Snyk](https://snyk.io/) gives the maintainers access to security tools through its
-[Secure Developer Program](https://snyk.io/open-source/).
-
-[![JetBrains](https://raw.githubusercontent.com/reactiveui/website/main/docs/images/sponsors/jetbrains.svg)](https://www.jetbrains.com/)
-[![Claude by Anthropic](https://raw.githubusercontent.com/reactiveui/website/main/docs/images/sponsors/claude.svg)](https://claude.com/)
-[![OpenAI](https://raw.githubusercontent.com/reactiveui/website/main/docs/images/sponsors/openai.svg)](https://openai.com/codex/)
-[![Sponsored by Snyk](https://raw.githubusercontent.com/reactiveui/website/e37a112f97ea2e9ea54b21bb7ed9e56df034d618/docs/images/sponsors/snyk.svg)](https://snyk.io/)
-
-See [our sponsors](https://www.reactiveui.net/sponsors/) for more information.
-JetBrains, Claude, Anthropic, OpenAI and Codex names and logos are trademarks of their respective owners.
-Snyk and the Snyk logo are trademarks of Snyk Ltd.
+Thanks to [JetBrains](https://www.jetbrains.com/community/opensource/), [Anthropic](https://claude.com/contact-sales/claude-for-oss), [OpenAI](https://developers.openai.com/community/codex-for-oss), and [Snyk](https://snyk.io/open-source/) for supporting ReactiveUI.
