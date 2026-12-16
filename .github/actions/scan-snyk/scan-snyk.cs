@@ -48,29 +48,19 @@ if (scanMode is "batch")
 
     if (GetEnvironmentVariable("SNYK_SCAN_REPOSITORY") is "true")
     {
-        var codeSkip = GetEnvironmentVariable("SNYK_CODE_ENABLED") is "false" ? "Snyk Code is disabled for this repository." : string.Empty;
-        var secretsSkip = GetEnvironmentVariable("SNYK_SECRETS_ENABLED") is "true" ? string.Empty : "Snyk Secrets is not enabled for this repository.";
-        var iacPath = GetEnvironmentVariable("SNYK_IAC_PATH");
-        var iacSkip = string.IsNullOrEmpty(iacPath) && GetEnvironmentVariable("SNYK_HAS_TERRAFORM") is not "true"
-            ? "No Terraform files or configured IaC path."
-            : string.Empty;
+        var iacSkip = GetEnvironmentVariable("SNYK_HAS_TERRAFORM") is "true" ? string.Empty : "No Terraform files.";
 
-        scans.Add((Code, ".", string.Empty, ".", codeSkip));
-        scans.Add((Secrets, ".", string.Empty, ".", secretsSkip));
-        scans.Add((Infrastructure, $"./{(string.IsNullOrEmpty(iacPath) ? "." : iacPath)}", string.Empty, ".", iacSkip));
+        scans.Add((Code, ".", string.Empty, ".", string.Empty));
+        scans.Add((Secrets, ".", string.Empty, ".", string.Empty));
+        scans.Add((Infrastructure, ".", string.Empty, ".", iacSkip));
     }
 
     if (GetEnvironmentVariable("SNYK_SCAN_CONTAINER") is "true")
     {
-        var containerContext = GetEnvironmentVariable("SNYK_CONTAINER_CONTEXT");
-        var dockerfile = GetEnvironmentVariable("SNYK_CONTAINER_DOCKERFILE");
         var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
-        var containerSkip = string.IsNullOrEmpty(dockerfile) && !File.Exists(Path.Combine(workspace, "Dockerfile"))
-            ? "No Dockerfile."
-            : string.Empty;
+        var containerSkip = File.Exists(Path.Combine(workspace, "Dockerfile")) ? string.Empty : "No Dockerfile.";
 
-        scans.Add((Container, $"./{(string.IsNullOrEmpty(containerContext) ? "." : containerContext)}",
-            $"./{(string.IsNullOrEmpty(dockerfile) ? "Dockerfile" : dockerfile)}", ".", containerSkip));
+        scans.Add((Container, ".", "./Dockerfile", ".", containerSkip));
     }
 }
 else

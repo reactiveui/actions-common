@@ -79,12 +79,7 @@ runs:
         SNYK_SCAN_DEPENDENCIES: ${{ inputs.dependencies }}
         SNYK_SCAN_REPOSITORY: ${{ inputs.repository }}
         SNYK_SCAN_CONTAINER: ${{ inputs.container }}
-        SNYK_CODE_ENABLED: ${{ vars.SNYK_CODE_ENABLED }}
-        SNYK_SECRETS_ENABLED: ${{ vars.SNYK_SECRETS_ENABLED }}
-        SNYK_IAC_PATH: ${{ vars.SNYK_IAC_PATH }}
         SNYK_HAS_TERRAFORM: ${{ hashFiles('**/*.tf', '**/*.tf.json') != '' }}
-        SNYK_CONTAINER_CONTEXT: ${{ vars.SNYK_CONTAINER_CONTEXT }}
-        SNYK_CONTAINER_DOCKERFILE: ${{ vars.SNYK_CONTAINER_DOCKERFILE }}
       with:
         mode: batch
         directory: ${{ inputs.src-folder }}
