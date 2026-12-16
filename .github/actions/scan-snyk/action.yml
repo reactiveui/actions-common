@@ -1,9 +1,9 @@
 name: Scan and report to Snyk
-description: Run an advisory Snyk scan and write its GitHub job summary.
+description: Run a Snyk scan, write its summary, and report whether it found issues.
 
 inputs:
   mode:
-    description: 'One of nuget, code, secrets, iac or container.'
+    description: 'Scan mode. Batch runs the scan groups selected in the environment.'
     required: true
   target:
     description: 'NuGet scan argument, IaC path, or Docker build context.'
@@ -18,10 +18,16 @@ inputs:
     description: 'Explain why this scan is not applicable or could not start.'
     default: ''
 
+outputs:
+  findings:
+    description: "'true' when the scan reported findings. Empty otherwise."
+    value: ${{ steps.scan.outputs.findings }}
+
 runs:
   using: composite
   steps:
     - name: Run Snyk and write the GitHub summary
+      id: scan
       shell: bash
       working-directory: ${{ runner.temp }}
       env:

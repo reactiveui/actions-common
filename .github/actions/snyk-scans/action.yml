@@ -30,6 +30,11 @@ inputs:
     description: Suffix for the pull request report artifact.
     required: true
 
+outputs:
+  findings:
+    description: "'true' when any scan reported findings. Empty otherwise."
+    value: ${{ steps.scans.outputs.findings }}
+
 runs:
   using: composite
   steps:
@@ -66,46 +71,26 @@ runs:
         SNYK_TOKEN: ''
         SNYK_CFG_ORG: ''
 
-    - name: Scan dependency vulnerabilities and licenses
-      if: ${{ !cancelled() && inputs.dependencies == 'true' && steps.install.outcome == 'success' }}
+    - name: Run selected scans
+      id: scans
+      if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       uses: $/.github/actions/scan-snyk
+      env:
+        SNYK_SCAN_DEPENDENCIES: ${{ inputs.dependencies }}
+        SNYK_SCAN_REPOSITORY: ${{ inputs.repository }}
+        SNYK_SCAN_CONTAINER: ${{ inputs.container }}
+        SNYK_CODE_ENABLED: ${{ vars.SNYK_CODE_ENABLED }}
+        SNYK_SECRETS_ENABLED: ${{ vars.SNYK_SECRETS_ENABLED }}
+        SNYK_IAC_PATH: ${{ vars.SNYK_IAC_PATH }}
+        SNYK_HAS_TERRAFORM: ${{ hashFiles('**/*.tf', '**/*.tf.json') != '' }}
+        SNYK_CONTAINER_CONTEXT: ${{ vars.SNYK_CONTAINER_CONTEXT }}
+        SNYK_CONTAINER_DOCKERFILE: ${{ vars.SNYK_CONTAINER_DOCKERFILE }}
       with:
-        mode: nuget
+        mode: batch
         directory: ${{ inputs.src-folder }}
         target: ${{ inputs.project-file != '' && format('--file={0}', steps.assets.outputs.path) || '--all-projects' }}
         option: ${{ inputs.target-framework }}
         skip-reason: ${{ inputs.reuse-dependencies != 'true' && steps.restore.outcome != 'success' && 'The restore or build did not complete.' || (inputs.project-file != '' && steps.assets.outcome != 'success' && 'The restored assets could not be found.') || '' }}
-
-    - name: Scan source code
-      if: ${{ !cancelled() && inputs.repository == 'true' && steps.install.outcome == 'success' }}
-      uses: $/.github/actions/scan-snyk
-      with:
-        mode: code
-        skip-reason: ${{ vars.SNYK_CODE_ENABLED == 'false' && 'Snyk Code is disabled for this repository.' || '' }}
-
-    - name: Scan for hardcoded credentials
-      if: ${{ !cancelled() && inputs.repository == 'true' && steps.install.outcome == 'success' }}
-      uses: $/.github/actions/scan-snyk
-      with:
-        mode: secrets
-        skip-reason: ${{ vars.SNYK_SECRETS_ENABLED != 'true' && 'Snyk Secrets is not enabled for this repository.' || '' }}
-
-    - name: Scan infrastructure definitions
-      if: ${{ !cancelled() && inputs.repository == 'true' && steps.install.outcome == 'success' }}
-      uses: $/.github/actions/scan-snyk
-      with:
-        mode: iac
-        target: ${{ format('./{0}', vars.SNYK_IAC_PATH || '.') }}
-        skip-reason: ${{ vars.SNYK_IAC_PATH == '' && hashFiles('**/*.tf', '**/*.tf.json') == '' && 'No Terraform files or configured IaC path.' || '' }}
-
-    - name: Scan the container image
-      if: ${{ !cancelled() && inputs.container == 'true' && steps.install.outcome == 'success' }}
-      uses: $/.github/actions/scan-snyk
-      with:
-        mode: container
-        target: ${{ format('./{0}', vars.SNYK_CONTAINER_CONTEXT || '.') }}
-        option: ${{ format('./{0}', vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile') }}
-        skip-reason: ${{ vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '' && 'No Dockerfile.' || '' }}
 
     - name: Save results for the pull request comment
       if: ${{ !cancelled() && env.SNYK_PR_COMMENT == 'true' }}

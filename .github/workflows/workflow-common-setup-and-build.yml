@@ -286,6 +286,7 @@ jobs:
   snyk-comment:
     name: Snyk pull request comment
     needs: [changes, sonarcloud, snyk-dependency-override]
+    # Findings fail the scan job after it saves the report. The comment still needs those artifacts.
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' &&
       needs.changes.outputs.snyk-enabled == 'true' && github.event_name == 'pull_request' }}
@@ -486,7 +487,6 @@ jobs:
       # A Snyk build before SonarCloud could leave outputs that cause the scanner's build to skip compilation.
       - name: Run Snyk scans
         if: ${{ !cancelled() && env.RUN_SNYK == 'true' && steps.environment.outcome == 'success' }}
-        continue-on-error: true
         uses: $/.github/actions/snyk-scans
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -497,7 +497,9 @@ jobs:
         with:
           dependencies: ${{ env.SCAN_NUGET }}
           repository: 'true'
-          container: ${{ needs.changes.outputs.analysis-runner == 'ubuntu-latest' }}
+          container: >-
+            ${{ needs.changes.outputs.analysis-runner == 'ubuntu-latest' ||
+            (vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '') }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
           project-file: ${{ vars.SNYK_PROJECT_FILE }}
@@ -507,6 +509,12 @@ jobs:
             vars.SNYK_PROJECT_FILE == '' && github.ref_type == 'branch' &&
             github.ref_name == github.event.repository.default_branch }}
           artifact-suffix: reporting
+
+      - name: Fail when Snyk reported container findings on Ubuntu
+        if: ${{ !cancelled() && needs.build-unix.outputs.snyk-container-findings == 'true' }}
+        run: |
+          echo "::error::Snyk reported container findings. See the Ubuntu build summary."
+          exit 1
 
   # Windows always builds on both x64 and Arm64. GitHub appends the matrix value to the check name.
   build-windows:
@@ -589,6 +597,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read # check out the code to build
+    outputs:
+      # Only the Ubuntu leg can set this output. An empty output from macOS leaves it intact.
+      snyk-container-findings: ${{ steps.snyk-container.outputs.findings }}
     strategy:
       fail-fast: false
       matrix:
@@ -643,11 +654,13 @@ jobs:
 
       # The reporting runner can be Windows. Build the image on the existing Ubuntu runner in that case.
       - name: Scan the container image with Snyk
+        id: snyk-container
         if: >-
           ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.environment.outcome == 'success' &&
           needs.changes.result == 'success' && needs.changes.outputs.snyk-enabled == 'true' &&
           needs.changes.outputs.analysis-runner != 'ubuntu-latest' &&
           (vars.SNYK_CONTAINER_DOCKERFILE != '' || hashFiles('Dockerfile') != '') }}
+        # Report findings in the final job so they do not prevent platform coverage from being collected.
         continue-on-error: true
         uses: $/.github/actions/snyk-scans
         env:

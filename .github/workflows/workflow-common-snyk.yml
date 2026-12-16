@@ -106,7 +106,6 @@ jobs:
       ((inputs.changesChecked && inputs.runsOn != '') ||
       (needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false')) }}
     runs-on: ${{ matrix.group == 'dependencies' && (inputs.runsOn || needs.changes.outputs.runner) || 'ubuntu-latest' }}
-    continue-on-error: true
     permissions:
       contents: read # check out the code to scan
     env:
