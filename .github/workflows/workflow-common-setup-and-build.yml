@@ -212,11 +212,13 @@ jobs:
     permissions:
       contents: read # check out the commits to compare
     outputs:
-      code: ${{ steps.changes.outputs.code }}
       macos: ${{ steps.changes.outputs.macos }}
-      # Job conditions cannot read secrets. Pass only whether they are present.
-      snyk-configured: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
-      sonar-configured: ${{ secrets.SONAR_TOKEN != '' }}
+      # Job conditions cannot read secrets. Pass only whether the scans can run.
+      snyk-enabled: >-
+        ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' && steps.changes.outputs.code != 'false' &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+      sonar-enabled: ${{ secrets.SONAR_TOKEN != '' && github.event_name != 'merge_group' }}
       # A caller's analysisRunner wins. WinUI and Uno projects only build and test on Windows.
       analysis-runner: ${{ inputs.analysisRunner || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'windows-latest' }}
     steps:
@@ -256,14 +258,12 @@ jobs:
       csharpRunsOn: ${{ needs.changes.outputs.analysis-runner }}
       analyzeJavaScript: ${{ inputs.analyzeJavaScript }}
 
-  snyk:
-    name: Snyk
+  snyk-dependency-override:
+    name: Snyk runner override
     needs: changes
     if: >-
-      ${{ !cancelled() && needs.changes.result == 'success' &&
-      needs.changes.outputs.code != 'false' && needs.changes.outputs.snyk-configured == 'true' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+      ${{ needs.changes.outputs.snyk-enabled == 'true' && vars.SNYK_RUNS_ON != '' &&
+      vars.SNYK_RUNS_ON != needs.changes.outputs.analysis-runner }}
     permissions:
       contents: read # check out the code to scan
     uses: $/.github/workflows/workflow-common-snyk.yml
@@ -275,8 +275,9 @@ jobs:
       snykApi: ${{ vars.SNYK_API }}
       projectFile: ${{ vars.SNYK_PROJECT_FILE }}
       targetFramework: ${{ vars.SNYK_TARGET_FRAMEWORK }}
-      runsOn: ${{ vars.SNYK_RUNS_ON || needs.changes.outputs.analysis-runner }}
+      runsOn: ${{ vars.SNYK_RUNS_ON }}
       changesChecked: true
+      dependenciesOnly: true
       commentResults: ${{ github.event_name == 'pull_request' }}
     secrets:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -284,16 +285,16 @@ jobs:
 
   snyk-comment:
     name: Snyk pull request comment
-    needs: snyk
+    needs: [changes, sonarcloud, snyk-dependency-override]
     if: >-
-      ${{ !cancelled() && needs.snyk.result != 'skipped' && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository }}
+      ${{ !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.snyk-enabled == 'true' && github.event_name == 'pull_request' }}
     permissions:
       pull-requests: write # post or edit the summary comment
     uses: $/.github/workflows/workflow-common-snyk-pr-comment.yml
 
   sonarcloud:
-    name: ${{ needs.changes.outputs.sonar-configured == 'true' && github.event_name != 'merge_group' && 'SonarCloud' || 'collect-coverage' }}
+    name: ${{ needs.changes.outputs.sonar-enabled == 'true' && 'SonarCloud' || (inputs.performTests && 'collect-coverage' || 'Snyk') }}
     needs:
       - changes
       - build-windows
@@ -301,22 +302,26 @@ jobs:
       - build-msbuild
     # SonarCloud can still run when a platform fails, and merge queue runs still publish the coverage artifact.
     if: >-
-      ${{ !cancelled() && ((github.event_name != 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.sonar-configured == 'true') ||
+      ${{ !cancelled() && ((needs.changes.result == 'success' &&
+      (needs.changes.outputs.sonar-enabled == 'true' || needs.changes.outputs.snyk-enabled == 'true')) ||
       (inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' &&
       (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped'))) }}
-    runs-on: ${{ needs.changes.outputs.sonar-configured == 'true' && github.event_name != 'merge_group' && needs.changes.outputs.analysis-runner || 'ubuntu-latest' }}
+    runs-on: ${{ (needs.changes.outputs.sonar-enabled == 'true' || needs.changes.outputs.snyk-enabled == 'true') && needs.changes.outputs.analysis-runner || 'ubuntu-latest' }}
     permissions:
       contents: read # check out the commit SonarCloud and Codecov report on
       actions: write # delete the per-OS coverage artifacts after the merge
     env:
-      RUN_SONAR: ${{ needs.changes.result == 'success' && needs.changes.outputs.sonar-configured == 'true' && github.event_name != 'merge_group' }}
+      RUN_SONAR: ${{ needs.changes.result == 'success' && needs.changes.outputs.sonar-enabled == 'true' }}
+      RUN_SNYK: ${{ needs.changes.result == 'success' && needs.changes.outputs.snyk-enabled == 'true' }}
+      SCAN_NUGET: ${{ needs.changes.outputs.snyk-enabled == 'true' && (vars.SNYK_RUNS_ON == '' || vars.SNYK_RUNS_ON == needs.changes.outputs.analysis-runner) }}
       COLLECT_COVERAGE: ${{ inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' && (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped') }}
       UPLOAD_CODECOV: ${{ inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
       COVERAGE_FOLDER: ${{ inputs.srcFolder }}/TestResults/collected
     steps:
       - name: Checkout
         id: checkout
-        if: env.RUN_SONAR == 'true' || env.UPLOAD_CODECOV == 'true'
+        if: env.RUN_SONAR == 'true' || env.RUN_SNYK == 'true' || (env.UPLOAD_CODECOV == 'true' && env.COLLECT_COVERAGE == 'true')
+        continue-on-error: ${{ env.RUN_SONAR != 'true' && !(env.UPLOAD_CODECOV == 'true' && env.COLLECT_COVERAGE == 'true') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -359,7 +364,11 @@ jobs:
 
       - name: Setup .NET Environment
         id: environment
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (env.RUN_SONAR == 'true' || (env.UPLOAD_CODECOV == 'true' && (steps.merge.outcome == 'success' || steps.prior-coverage.outcome == 'success'))) }}
+        if: >-
+          ${{ !cancelled() && steps.checkout.outcome == 'success' &&
+          (env.RUN_SONAR == 'true' || env.RUN_SNYK == 'true' ||
+          (env.UPLOAD_CODECOV == 'true' && (steps.merge.outcome == 'success' || steps.prior-coverage.outcome == 'success'))) }}
+        continue-on-error: ${{ env.RUN_SONAR != 'true' && !(env.UPLOAD_CODECOV == 'true' && (steps.merge.outcome == 'success' || steps.prior-coverage.outcome == 'success')) }}
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: |
@@ -458,6 +467,46 @@ jobs:
           mode: end
           project-key: ${{ inputs.sonarProjectKey || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
           working-directory: ${{ inputs.srcFolder }}
+
+      - name: Restore workloads for Snyk
+        if: >-
+          ${{ !cancelled() && env.RUN_SONAR != 'true' && env.RUN_SNYK == 'true' && env.SCAN_NUGET == 'true' &&
+          inputs.installWorkloads && steps.environment.outcome == 'success' }}
+        continue-on-error: true
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          install-workloads: 'true'
+          stamp-version: 'false'
+
+      # A Snyk build before SonarCloud could leave outputs that cause the scanner's build to skip compilation.
+      - name: Run Snyk scans
+        if: ${{ !cancelled() && env.RUN_SNYK == 'true' && steps.environment.outcome == 'success' }}
+        continue-on-error: true
+        uses: $/.github/actions/snyk-scans
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ vars.SNYK_API || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' }}
+        with:
+          dependencies: ${{ env.SCAN_NUGET }}
+          repository: 'true'
+          container: ${{ needs.changes.outputs.analysis-runner == 'ubuntu-latest' }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          project-file: ${{ vars.SNYK_PROJECT_FILE }}
+          target-framework: ${{ vars.SNYK_TARGET_FRAMEWORK }}
+          reuse-dependencies: >-
+            ${{ steps.sonar-build-dotnet.outcome == 'success' && inputs.configuration == 'Release' &&
+            vars.SNYK_PROJECT_FILE == '' && github.ref_type == 'branch' &&
+            github.ref_name == github.event.repository.default_branch }}
+          artifact-suffix: reporting
 
   # Windows always builds on both x64 and Arm64. GitHub appends the matrix value to the check name.
   build-windows:
@@ -559,6 +608,7 @@ jobs:
         run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
       - name: Setup .NET Environment
+        id: environment
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: |
@@ -590,6 +640,25 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+
+      # The reporting runner can be Windows. Build the image on the existing Ubuntu runner in that case.
+      - name: Scan the container image with Snyk
+        if: >-
+          ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.environment.outcome == 'success' &&
+          needs.changes.result == 'success' && needs.changes.outputs.snyk-enabled == 'true' &&
+          needs.changes.outputs.analysis-runner != 'ubuntu-latest' &&
+          (vars.SNYK_CONTAINER_DOCKERFILE != '' || hashFiles('Dockerfile') != '') }}
+        continue-on-error: true
+        uses: $/.github/actions/snyk-scans
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_CFG_ORG: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_API: ${{ vars.SNYK_API || 'https://api.snyk.io' }}
+          SNYK_REPORT_REF: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && github.ref_name || '' }}
+          SNYK_PR_COMMENT: ${{ github.event_name == 'pull_request' }}
+        with:
+          container: 'true'
+          artifact-suffix: container
 
   # Projects that only MSBuild can build, such as Uno.Sdk projects, build and test here so the rest keep the dotnet flow.
   build-msbuild:

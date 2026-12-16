@@ -1,0 +1,120 @@
+name: Snyk scans
+description: Run the selected Snyk scans in a job that already has a checkout and the .NET SDK.
+
+inputs:
+  dependencies:
+    description: Scan NuGet dependencies.
+    default: 'false'
+  repository:
+    description: Scan source code, secrets and infrastructure.
+    default: 'false'
+  container:
+    description: Scan the Docker image on a Linux runner.
+    default: 'false'
+  src-folder:
+    description: Folder containing the .NET source and solution.
+    default: src
+  solution-file:
+    description: Solution to restore, relative to src-folder.
+    default: ''
+  project-file:
+    description: Project to scan, relative to src-folder. Empty scans all detected manifests.
+    default: ''
+  target-framework:
+    description: Framework to scan explicitly. Empty scans supported frameworks.
+    default: ''
+  reuse-dependencies:
+    description: Use the Release build of the same solution already on this runner.
+    default: 'false'
+  artifact-suffix:
+    description: Suffix for the pull request report artifact.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Publication follows a full build. A run that only scans needs the restore.
+    - name: Restore and build
+      id: restore
+      if: ${{ !cancelled() && inputs.dependencies == 'true' && inputs.reuse-dependencies != 'true' }}
+      uses: $/.github/actions/dotnet-build
+      env:
+        SNYK_TOKEN: ''
+        SNYK_CFG_ORG: ''
+      with:
+        src-folder: ${{ inputs.src-folder }}
+        solution-file: ${{ inputs.project-file || inputs.solution-file }}
+        configuration: ${{ env.SNYK_REPORT_REF != '' && 'Release' || '' }}
+        restore-only: ${{ env.SNYK_REPORT_REF == '' }}
+
+    - name: Find the restored NuGet assets
+      id: assets
+      if: ${{ !cancelled() && steps.restore.outcome == 'success' && inputs.project-file != '' }}
+      uses: $/.github/actions/resolve-nuget-assets
+      env:
+        SNYK_TOKEN: ''
+        SNYK_CFG_ORG: ''
+      with:
+        project-file: ${{ inputs.project-file }}
+        src-folder: ${{ inputs.src-folder }}
+
+    - name: Install the Snyk CLI
+      id: install
+      if: ${{ !cancelled() }}
+      uses: $/.github/actions/setup-snyk
+      env:
+        SNYK_TOKEN: ''
+        SNYK_CFG_ORG: ''
+
+    - name: Scan dependency vulnerabilities and licenses
+      if: ${{ !cancelled() && inputs.dependencies == 'true' && steps.install.outcome == 'success' }}
+      uses: $/.github/actions/scan-snyk
+      with:
+        mode: nuget
+        directory: ${{ inputs.src-folder }}
+        target: ${{ inputs.project-file != '' && format('--file={0}', steps.assets.outputs.path) || '--all-projects' }}
+        option: ${{ inputs.target-framework }}
+        skip-reason: ${{ inputs.reuse-dependencies != 'true' && steps.restore.outcome != 'success' && 'The restore or build did not complete.' || (inputs.project-file != '' && steps.assets.outcome != 'success' && 'The restored assets could not be found.') || '' }}
+
+    - name: Scan source code
+      if: ${{ !cancelled() && inputs.repository == 'true' && steps.install.outcome == 'success' }}
+      uses: $/.github/actions/scan-snyk
+      with:
+        mode: code
+        skip-reason: ${{ vars.SNYK_CODE_ENABLED == 'false' && 'Snyk Code is disabled for this repository.' || '' }}
+
+    - name: Scan for hardcoded credentials
+      if: ${{ !cancelled() && inputs.repository == 'true' && steps.install.outcome == 'success' }}
+      uses: $/.github/actions/scan-snyk
+      with:
+        mode: secrets
+        skip-reason: ${{ vars.SNYK_SECRETS_ENABLED != 'true' && 'Snyk Secrets is not enabled for this repository.' || '' }}
+
+    - name: Scan infrastructure definitions
+      if: ${{ !cancelled() && inputs.repository == 'true' && steps.install.outcome == 'success' }}
+      uses: $/.github/actions/scan-snyk
+      with:
+        mode: iac
+        target: ${{ format('./{0}', vars.SNYK_IAC_PATH || '.') }}
+        skip-reason: ${{ vars.SNYK_IAC_PATH == '' && hashFiles('**/*.tf', '**/*.tf.json') == '' && 'No Terraform files or configured IaC path.' || '' }}
+
+    - name: Scan the container image
+      if: ${{ !cancelled() && inputs.container == 'true' && steps.install.outcome == 'success' }}
+      uses: $/.github/actions/scan-snyk
+      with:
+        mode: container
+        target: ${{ format('./{0}', vars.SNYK_CONTAINER_CONTEXT || '.') }}
+        option: ${{ format('./{0}', vars.SNYK_CONTAINER_DOCKERFILE || 'Dockerfile') }}
+        skip-reason: ${{ vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '' && 'No Dockerfile.' || '' }}
+
+    - name: Save results for the pull request comment
+      if: ${{ !cancelled() && env.SNYK_PR_COMMENT == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      env:
+        SNYK_TOKEN: ''
+        SNYK_CFG_ORG: ''
+      with:
+        name: snyk-pr-report-${{ inputs.artifact-suffix }}
+        path: ${{ runner.temp }}/snyk-pr-report/*.md
+        if-no-files-found: ignore
+        overwrite: true

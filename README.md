@@ -45,9 +45,9 @@ ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main
 
 ## Analysis
 
-- C# CodeQL, SonarCloud and the Snyk dependency scan use `analysisRunner`, which defaults to `windows-latest`. The other scans use Ubuntu.
-- One job merges the platform coverage artifact and sends the reports to Codecov and SonarCloud.
-- Snyk runs its source and configuration scans together on Ubuntu. That job also runs the dependency scan when its runner is `ubuntu-latest`.
+- C# CodeQL and the reporting job use `analysisRunner`, which defaults to `windows-latest`. The other CodeQL scans use Ubuntu.
+- One job merges the platform coverage artifact and runs Codecov, SonarCloud and Snyk. Snyk can reuse the SonarCloud Release build for dependency publication.
+- On a Windows reporting runner, the Snyk container scan runs in the existing Ubuntu build. An explicit `SNYK_RUNS_ON` override uses a separate dependency job when its runner differs from `analysisRunner`.
 - SonarCloud runs when `SONAR_TOKEN` is passed. Snyk runs when `SNYK_TOKEN` and `SNYK_ORG_ID` are passed.
 - SonarCloud imports the merged coverage from the test runs.
 - Snyk findings are advisory and skip fork pull requests. Configure the scans with Actions variables: `SNYK_PROJECT_FILE`, `SNYK_TARGET_FRAMEWORK`, `SNYK_CODE_ENABLED`, `SNYK_SECRETS_ENABLED`, `SNYK_IAC_PATH`, `SNYK_CONTAINER_DOCKERFILE`, `SNYK_CONTAINER_CONTEXT`, `SNYK_API` and `SNYK_RUNS_ON`.
