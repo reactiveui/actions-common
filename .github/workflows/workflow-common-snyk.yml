@@ -38,6 +38,10 @@ on:
         type: string
         default: ''
         description: 'Override the runner the dependency scan uses. The other scans run on Ubuntu.'
+      changesChecked:
+        type: boolean
+        default: false
+        description: 'The caller has confirmed the code changed and both secrets are set, and has supplied runsOn.'
       containerOnBuildRunner:
         type: boolean
         default: false
@@ -58,7 +62,7 @@ jobs:
   changes:
     name: changes
     if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      !inputs.changesChecked && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
@@ -80,34 +84,40 @@ jobs:
         if: env.SNYK_CONFIGURED == 'true'
         uses: $/.github/actions/detect-changes
         with:
+          detect-macos: 'false'
           detect-analysis-runner: ${{ inputs.runsOn == '' }}
 
-  # The scans run side by side. Only the dependency scan needs the NuGet restore and the runner that matches the
-  # projects' target platforms. Building a container image needs Linux, so the other scans run on Ubuntu.
+  # Only the dependency scan needs the NuGet restore and the runner that matches the projects' target platforms.
+  # The other scans can share that job when it runs on Ubuntu, which is also the host for container builds.
   #
   # Snyk keeps a separate set of projects for every target reference. Only the default branch publishes, under its
   # own name, so each run updates the same projects. An empty SNYK_REPORT_REF scans without publishing.
   scans:
     name: ${{ matrix.title }}
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false' }}
+    if: >-
+      ${{ !cancelled() &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
+      ((inputs.changesChecked && inputs.runsOn != '') ||
+      (needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false')) }}
     runs-on: ${{ matrix.group == 'dependencies' && (inputs.runsOn || needs.changes.outputs.runner) || 'ubuntu-latest' }}
     continue-on-error: true
     permissions:
       contents: read # check out the code to scan
+    env:
+      SNYK_CONFIGURED: ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: dependencies
-            title: Snyk dependencies
-          - group: code
-            title: Snyk source code
-          - group: configuration
-            title: Snyk secrets, IaC and container
+        include: >-
+          ${{ fromJSON((inputs.runsOn || needs.changes.outputs.runner || 'ubuntu-latest') == 'ubuntu-latest' &&
+          '[{"group":"all","title":"Snyk scans"}]' ||
+          '[{"group":"dependencies","title":"Snyk dependencies"},{"group":"repository","title":"Snyk source and configuration"}]') }}
     steps:
       - name: Checkout
         id: checkout
+        if: env.SNYK_CONFIGURED == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -115,18 +125,19 @@ jobs:
           fetch-depth: 0
 
       - name: Setup .NET Environment
+        if: steps.checkout.outcome == 'success'
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
-          install-workloads: ${{ matrix.group == 'dependencies' && inputs.installWorkloads }}
+          install-workloads: ${{ matrix.group != 'repository' && inputs.installWorkloads }}
           stamp-version: 'false'
 
       # Publication follows a full build. A run that only scans needs no more than the restore.
       - name: Restore and build
         id: restore
-        if: matrix.group == 'dependencies'
+        if: env.SNYK_CONFIGURED == 'true' && matrix.group != 'repository'
         uses: $/.github/actions/dotnet-build
         with:
           src-folder: ${{ inputs.srcFolder }}
@@ -136,7 +147,7 @@ jobs:
 
       - name: Find the restored NuGet assets
         id: assets
-        if: matrix.group == 'dependencies' && inputs.projectFile != ''
+        if: steps.restore.outcome == 'success' && inputs.projectFile != ''
         uses: $/.github/actions/resolve-nuget-assets
         with:
           project-file: ${{ inputs.projectFile }}
@@ -148,7 +159,7 @@ jobs:
         uses: $/.github/actions/setup-snyk
 
       - name: Scan dependency vulnerabilities and licenses (Snyk Open Source)
-        if: ${{ !cancelled() && matrix.group == 'dependencies' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group != 'repository' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -164,7 +175,7 @@ jobs:
           skip-reason: ${{ steps.restore.outcome != 'success' && 'The restore or build did not complete.' || (inputs.projectFile != '' && steps.assets.outcome != 'success' && 'The restored assets could not be found.') || '' }}
 
       - name: Scan source code (Snyk Code)
-        if: ${{ !cancelled() && matrix.group == 'code' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group != 'dependencies' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -177,7 +188,7 @@ jobs:
           skip-reason: ${{ vars.SNYK_CODE_ENABLED == 'false' && 'Snyk Code is disabled for this repository.' || '' }}
 
       - name: Scan for hardcoded credentials (Snyk Secrets)
-        if: ${{ !cancelled() && matrix.group == 'configuration' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group != 'dependencies' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -190,7 +201,7 @@ jobs:
           skip-reason: ${{ vars.SNYK_SECRETS_ENABLED != 'true' && 'Snyk Secrets is not enabled for this repository.' || '' }}
 
       - name: Scan infrastructure definitions (Snyk IaC)
-        if: ${{ !cancelled() && matrix.group == 'configuration' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group != 'dependencies' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -204,7 +215,7 @@ jobs:
           skip-reason: ${{ vars.SNYK_IAC_PATH == '' && hashFiles('**/*.tf', '**/*.tf.json') == '' && 'No Terraform files or configured IaC path.' || '' }}
 
       - name: Scan the container image (Snyk Container)
-        if: ${{ !cancelled() && matrix.group == 'configuration' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group != 'dependencies' && steps.install.outcome == 'success' }}
         uses: $/.github/actions/scan-snyk
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}

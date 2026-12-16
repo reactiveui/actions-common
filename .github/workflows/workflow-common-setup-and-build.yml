@@ -120,7 +120,7 @@ on:
       uploadCodecov:
         type: boolean
         default: true
-        description: 'Upload coverage to Codecov in the collector job'
+        description: 'Upload the combined platform coverage to Codecov'
 
       enableDetailedTestLogging:
         type: boolean
@@ -231,6 +231,7 @@ jobs:
         uses: $/.github/actions/detect-changes
         with:
           checkout: 'false'
+          detect-macos: 'true'
           detect-analysis-runner: ${{ inputs.analysisRunner == '' && !inputs.useUNO && !inputs.installWindowsAppRuntime }}
 
   # Every enabled language runs on every event. A code scanning merge rule waits for each analysis the default branch
@@ -275,6 +276,7 @@ jobs:
       projectFile: ${{ vars.SNYK_PROJECT_FILE }}
       targetFramework: ${{ vars.SNYK_TARGET_FRAMEWORK }}
       runsOn: ${{ vars.SNYK_RUNS_ON || needs.changes.outputs.analysis-runner }}
+      changesChecked: true
       commentResults: ${{ github.event_name == 'pull_request' }}
     secrets:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -291,29 +293,73 @@ jobs:
     uses: $/.github/workflows/workflow-common-snyk-pr-comment.yml
 
   sonarcloud:
-    name: SonarCloud
+    name: ${{ needs.changes.outputs.sonar-configured == 'true' && github.event_name != 'merge_group' && 'SonarCloud' || 'collect-coverage' }}
     needs:
       - changes
-      - collect-coverage
-    # Runs even when only .github changed: SonarCloud also analyses the workflows, and repositories that require its
-    # check would otherwise block a workflow-only pull request. always() lets it still run when tests are off or a
-    # build leg failed and skipped collect-coverage.
-    # A merge queue run only re-tests the combined change; SonarCloud already analysed each pull request.
+      - build-windows
+      - build-unix
+      - build-msbuild
+    # SonarCloud can still run when a platform fails, and merge queue runs still publish the coverage artifact.
     if: >-
-      ${{ always() && !cancelled() && github.event_name != 'merge_group' && needs.changes.result == 'success' &&
-      needs.changes.outputs.sonar-configured == 'true' }}
-    runs-on: ${{ needs.changes.outputs.analysis-runner }}
+      ${{ !cancelled() && ((github.event_name != 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.sonar-configured == 'true') ||
+      (inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' &&
+      (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped'))) }}
+    runs-on: ${{ needs.changes.outputs.sonar-configured == 'true' && github.event_name != 'merge_group' && needs.changes.outputs.analysis-runner || 'ubuntu-latest' }}
     permissions:
-      contents: read # check out the code to analyse
+      contents: read # check out the commit SonarCloud and Codecov report on
+      actions: write # delete the per-OS coverage artifacts after the merge
+    env:
+      RUN_SONAR: ${{ needs.changes.result == 'success' && needs.changes.outputs.sonar-configured == 'true' && github.event_name != 'merge_group' }}
+      COLLECT_COVERAGE: ${{ inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' && (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped') }}
+      UPLOAD_CODECOV: ${{ inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
+      COVERAGE_FOLDER: ${{ inputs.srcFolder }}/TestResults/collected
     steps:
       - name: Checkout
+        id: checkout
+        if: env.RUN_SONAR == 'true' || env.UPLOAD_CODECOV == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      # A rerun can reuse the merged artifact even when the first attempt kept the per-OS artifacts.
+      - name: Download coverage merged by an earlier attempt
+        id: prior-coverage
+        if: ${{ !cancelled() && env.COLLECT_COVERAGE == 'true' && github.run_attempt != '1' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.mergedCoverageArtifactName }}
+          path: ${{ env.COVERAGE_FOLDER }}
+
+      - name: Download per-OS coverage
+        if: ${{ !cancelled() && env.COLLECT_COVERAGE == 'true' && steps.prior-coverage.outcome != 'success' }}
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: tmp-coverage-*
+          path: ${{ env.COVERAGE_FOLDER }}
+
+      - name: Merge per-OS coverage artifacts
+        id: merge
+        if: ${{ !cancelled() && steps.download.outcome == 'success' && hashFiles(format('{0}/**/*.cobertura.xml', env.COVERAGE_FOLDER)) != '' }}
+        uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ inputs.mergedCoverageArtifactName }}
+          pattern: tmp-coverage-*
+          separate-directories: true
+          retention-days: 30
+          delete-merged: ${{ inputs.cleanupPerOsArtifacts }}
+
+      - name: Require coverage when no per-OS reports were found
+        if: ${{ !cancelled() && steps.download.outcome == 'success' && steps.merge.outcome == 'skipped' }}
+        run: |
+          echo "::error::No platform coverage reports were found."
+          exit 1
+
       - name: Setup .NET Environment
         id: environment
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (env.RUN_SONAR == 'true' || (env.UPLOAD_CODECOV == 'true' && (steps.merge.outcome == 'success' || steps.prior-coverage.outcome == 'success'))) }}
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: |
@@ -321,14 +367,24 @@ jobs:
             ${{ inputs.dotnetVersions }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
-          install-workloads: ${{ inputs.installWorkloads }}
+          install-workloads: ${{ env.RUN_SONAR == 'true' && inputs.installWorkloads }}
+          stamp-version: ${{ env.RUN_SONAR }}
           minver-tag-prefix: ${{ inputs.minverTagPrefix }}
           minver-minimum-major-minor: ${{ inputs.minverMinimumMajorMinor }}
           minver-auto-increment: ${{ inputs.minverAutoIncrement }}
           minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
 
+      - name: Upload to Codecov
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && env.UPLOAD_CODECOV == 'true' && (steps.merge.outcome == 'success' || steps.prior-coverage.outcome == 'success') }}
+        uses: $/.github/actions/codecov-upload
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          coverage-folder: ${{ env.COVERAGE_FOLDER }}
+
       - name: SonarCloud begin
         id: sonar-begin
+        if: ${{ !cancelled() && env.RUN_SONAR == 'true' && steps.environment.outcome == 'success' }}
         uses: $/.github/actions/sonarcloud
         env:
           # Composite actions cannot declare secret inputs, so the sonarcloud action reads this from env.
@@ -347,7 +403,8 @@ jobs:
           working-directory: ${{ inputs.srcFolder }}
 
       - name: Build (dotnet)
-        if: inputs.useUNO == false
+        id: sonar-build-dotnet
+        if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' && !inputs.useUNO }}
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
@@ -356,28 +413,30 @@ jobs:
           create-packages: 'false'
 
       - name: Build (UNO)
-        if: inputs.useUNO == true
+        id: sonar-build-uno
+        if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' && inputs.useUNO }}
         uses: $/.github/actions/dotnet-build-uno
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
 
-      - name: Download coverage from all operating systems
-        if: needs.collect-coverage.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ${{ inputs.mergedCoverageArtifactName }}
-          path: ${{ inputs.srcFolder }}/TestResults/collected
-
       - name: Install Windows App Runtime
-        if: inputs.performTests == true && needs.collect-coverage.result != 'success' && inputs.installWindowsAppRuntime == true
+        id: sonar-runtime
+        if: >-
+          ${{ !cancelled() && inputs.performTests && inputs.installWindowsAppRuntime &&
+          (steps.sonar-build-dotnet.outcome == 'success' || steps.sonar-build-uno.outcome == 'success') &&
+          steps.merge.outcome != 'success' && steps.prior-coverage.outcome != 'success' }}
         uses: $/.github/actions/windows-app-runtime
         with:
           version: ${{ inputs.windowsAppRuntimeVersion }}
 
       - name: Test
-        if: inputs.performTests == true && needs.collect-coverage.result != 'success'
+        if: >-
+          ${{ !cancelled() && inputs.performTests &&
+          (steps.sonar-build-dotnet.outcome == 'success' || steps.sonar-build-uno.outcome == 'success') &&
+          steps.merge.outcome != 'success' && steps.prior-coverage.outcome != 'success' &&
+          (!inputs.installWindowsAppRuntime || steps.sonar-runtime.outcome == 'success') }}
         uses: $/.github/actions/dotnet-test
         with:
           configuration: ${{ inputs.configuration }}
@@ -386,7 +445,7 @@ jobs:
           enable-detailed-test-logging: 'false'
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
-          # Fallback when per-OS coverage could not be collected; the build jobs upload test diagnostics and artifacts.
+          # The platform jobs upload the test diagnostics and artifacts.
           upload-test-artifacts: 'false'
 
       - name: SonarCloud end
@@ -577,61 +636,3 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           artifact-suffix: '-msbuild'
-
-  collect-coverage:
-    name: collect-coverage
-    permissions:
-      contents: read # check out the commit Codecov reports on
-      actions: write # delete the per-OS coverage artifacts after the merge
-    needs:
-      - build-windows
-      - build-unix
-      - build-msbuild
-    if: ${{ !cancelled() && inputs.performTests == true && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' && (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped') }}
-    runs-on: ubuntu-latest
-    # Fork pull requests get no CODECOV_TOKEN, so only the merge runs for them.
-    steps:
-      - name: Checkout for Codecov
-        if: inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download temp coverage artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: tmp-coverage-*
-          path: ./.collect
-
-      - name: Merge per-OS coverage artifacts
-        if: hashFiles('.collect/**/*.cobertura.xml') != ''
-        uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ${{ inputs.mergedCoverageArtifactName }}
-          pattern: tmp-coverage-*
-          separate-directories: true
-          retention-days: 30
-          delete-merged: ${{ inputs.cleanupPerOsArtifacts }}
-
-      # A re-run of this job alone finds the per-OS artifacts already merged and deleted by the earlier attempt.
-      - name: Download coverage merged by an earlier attempt
-        if: hashFiles('.collect/**/*.cobertura.xml') == ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ${{ inputs.mergedCoverageArtifactName }}
-          path: ./.collect
-
-      - name: Setup .NET Environment
-        if: inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
-        uses: $/.github/actions/dotnet-environment
-        with:
-          stamp-version: 'false'
-
-      - name: Upload to Codecov
-        if: inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
-        uses: $/.github/actions/codecov-upload
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-        with:
-          coverage-folder: .collect

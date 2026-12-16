@@ -45,7 +45,9 @@ ReactiveUI's [`ci-build.yml`](https://github.com/reactiveui/ReactiveUI/blob/main
 
 ## Analysis
 
-- CodeQL, SonarCloud and Snyk run on `analysisRunner`, default `windows-latest`. They never run on macOS.
+- C# CodeQL, SonarCloud and the Snyk dependency scan use `analysisRunner`, which defaults to `windows-latest`. The other scans use Ubuntu.
+- One job merges the platform coverage artifact and sends the reports to Codecov and SonarCloud.
+- Snyk runs its source and configuration scans together on Ubuntu. That job also runs the dependency scan when its runner is `ubuntu-latest`.
 - SonarCloud runs when `SONAR_TOKEN` is passed. Snyk runs when `SNYK_TOKEN` and `SNYK_ORG_ID` are passed.
 - SonarCloud imports the merged coverage from the test runs.
 - Snyk findings are advisory and skip fork pull requests. Configure the scans with Actions variables: `SNYK_PROJECT_FILE`, `SNYK_TARGET_FRAMEWORK`, `SNYK_CODE_ENABLED`, `SNYK_SECRETS_ENABLED`, `SNYK_IAC_PATH`, `SNYK_CONTAINER_DOCKERFILE`, `SNYK_CONTAINER_CONTEXT`, `SNYK_API` and `SNYK_RUNS_ON`.
