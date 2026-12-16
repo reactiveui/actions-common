@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
   schedule:
     - cron: '30 5 * * 1'
   workflow_dispatch:
@@ -86,8 +87,16 @@ jobs:
     if: always()
     needs: [analyze-csharp, analyze-actions]
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read # check out the local action
     steps:
-      - name: Fail when a job failed, was cancelled or was skipped
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
-        run: exit 1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Require every job
+        uses: ./.github/actions/ci-result
+        with:
+          needs: ${{ toJSON(needs) }}
+          fail-on-skipped: 'true'
