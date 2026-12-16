@@ -29,18 +29,23 @@ internal static partial class Program
         // A short build path on Windows keeps the NativeAOT build under 260 characters.
         var output = OperatingSystem.IsWindows() ? @"C:\a" : Path.Combine(GetEnvironmentVariable("RUNNER_TEMP")!, "a");
         RaisePriority();
-        Directory.SetCurrentDirectory(Path.Combine(GetEnvironmentVariable("GITHUB_WORKSPACE")!, "src"));
+        var sourceFolder = Path.Combine(GetEnvironmentVariable("GITHUB_WORKSPACE")!, "src");
         foreach (var project in projects.Split(
             '\n',
             StringSplitOptions.RemoveEmptyEntries
             | StringSplitOptions.TrimEntries))
         {
             var name = Path.GetFileNameWithoutExtension(project);
-            var status = Process.Run(
-                "dotnet",
-                ["run", "--project", project, "-c", "Release", "-f", "net10.0",
+            var start = new ProcessStartInfo("dotnet") { WorkingDirectory = sourceFolder, UseShellExecute = false };
+            string[] arguments = ["run", "--project", project, "-c", "Release", "-f", "net10.0",
                     "--artifacts-path", output, "--", "--filter", "*", "--artifacts",
-                    Path.Combine(results, name), "--exporters", "github", "fulljson",]);
+                    Path.Combine(results, name), "--exporters", "github", "fulljson"];
+            foreach (var argument in arguments)
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            var status = Process.Run(start);
             if (status is { ExitCode: not 0 })
             {
                 return status.ExitCode;

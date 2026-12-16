@@ -29,7 +29,7 @@ internal static partial class Program
             return UsageError;
         }
 
-        Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
+        var workspace = GetEnvironmentVariable("GITHUB_WORKSPACE")!;
 
         string semVer2;
         if (versionOverride is not "")
@@ -39,7 +39,8 @@ internal static partial class Program
         }
         else
         {
-            var minver = Process.RunAndCaptureText(
+            var minver = Capture(
+                workspace,
                 Path.Combine(GetEnvironmentVariable("RUNNER_TEMP")!, "dotnet-tools", OperatingSystem.IsWindows() ? "minver.exe" : "minver"),
                 [
                     "--tag-prefix", tagPrefix, "--verbosity", verbosity, "--auto-increment", autoIncrement,
@@ -58,22 +59,23 @@ internal static partial class Program
             Console.WriteLine($"MinVer produced: {semVer2}");
         }
 
-        Export(semVer2, tagPrefix);
+        Export(workspace, semVer2, tagPrefix);
         return 0;
     }
 
     /// <summary>Derives the version forms from a SemVer2 version and writes GITHUB_ENV and GITHUB_OUTPUT.</summary>
+    /// <param name="workspace">The checkout folder.</param>
     /// <param name="semVer2">The full SemVer2 version.</param>
     /// <param name="tagPrefix">The release tag prefix, for the version height.</param>
-    private static void Export(string semVer2, string tagPrefix)
+    private static void Export(string workspace, string semVer2, string tagPrefix)
     {
         // SemVer2 is "<major>.<minor>.<patch>[-<pre>][+<meta>]".
         var core = semVer2.AsSpan()[..End(semVer2, '-', '+')].ToString();
         var preRelease = semVer2.AsSpan(core.Length) is ['-', .. var rest] ? rest[..End(rest, '+', '+')].ToString() : string.Empty;
-        var height = Process.RunAndCaptureText("git", ["describe", "--tags", "--abbrev=0", "--match", $"{tagPrefix}*"]) switch
+        var height = Capture(workspace, "git", ["describe", "--tags", "--abbrev=0", "--match", $"{tagPrefix}*"]) switch
         {
-            { ExitStatus.ExitCode: 0, StandardOutput: var lastTag } => Git("rev-list", "--count", $"{lastTag.Trim()}..HEAD"),
-            _ => Git("rev-list", "--count", "HEAD"),
+            { ExitStatus.ExitCode: 0, StandardOutput: var lastTag } => Git(workspace, "rev-list", "--count", $"{lastTag.Trim()}..HEAD"),
+            _ => Git(workspace, "rev-list", "--count", "HEAD"),
         };
 
         (string Name, string Value)[] values =
@@ -86,8 +88,8 @@ internal static partial class Program
 
             // Package feeds reject build metadata, so the NuGet version drops it.
             ("NuGetPackageVersion", preRelease is "" ? core : $"{core}-{preRelease}"),
-            ("GitCommitId", Git("rev-parse", "HEAD")),
-            ("GitCommitIdShort", Git("rev-parse", "--short=7", "HEAD")),
+            ("GitCommitId", Git(workspace, "rev-parse", "HEAD")),
+            ("GitCommitIdShort", Git(workspace, "rev-parse", "--short=7", "HEAD")),
             ("VersionHeight", height),
         ];
 
@@ -126,8 +128,25 @@ internal static partial class Program
     private static string[] Option(string name, string value) => value is "" ? [] : [name, value];
 
     /// <summary>Runs git and returns its trimmed standard output.</summary>
+    /// <param name="workspace">The checkout folder.</param>
     /// <param name="arguments">The git arguments.</param>
     /// <returns>The trimmed output.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string Git(params IEnumerable<string> arguments) => Process.RunAndCaptureText("git", arguments).StandardOutput.Trim();
+    private static string Git(string workspace, params IEnumerable<string> arguments) => Capture(workspace, "git", arguments).StandardOutput.Trim();
+
+    /// <summary>Runs a command in the checkout and captures its output.</summary>
+    /// <param name="workspace">The checkout folder.</param>
+    /// <param name="command">The executable name or path.</param>
+    /// <param name="arguments">The executable arguments.</param>
+    /// <returns>The command output and exit status.</returns>
+    private static ProcessTextOutput Capture(string workspace, string command, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(command) { WorkingDirectory = workspace, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return Process.RunAndCaptureText(start);
+    }
 }

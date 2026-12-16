@@ -64,8 +64,8 @@ internal static partial class Program
             return UsageError;
         }
 
-        return !TryEnterWorkspaceFolder(workingDirectory) ? UsageError : Process.Run(
-            ScannerPath(),
+        return WorkspaceFolder(workingDirectory) is not { } folder ? UsageError : Scan(
+            folder,
             MergeProperties([
                 "begin",
                 $"/k:{projectKey}",
@@ -88,7 +88,7 @@ internal static partial class Program
                 .. Switch("/d:sonar.test.exclusions=", testExclusions),
                 .. Switch("/v:", version),
                 .. extraBeginArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries),
-            ])).ExitCode;
+            ]));
     }
 
     /// <summary>Finishes the analysis and uploads it to SonarCloud.</summary>
@@ -96,16 +96,16 @@ internal static partial class Program
     /// <returns>The scanner's exit code.</returns>
     private static int End(string workingDirectory)
     {
-        if (!TryEnterWorkspaceFolder(workingDirectory))
+        if (WorkspaceFolder(workingDirectory) is not { } folder)
         {
             return UsageError;
         }
 
-        RewriteCoberturaPaths();
-        var standIns = CreateFileBasedAppProjectStandIns();
+        RewriteCoberturaPaths(folder);
+        var standIns = CreateFileBasedAppProjectStandIns(folder);
         try
         {
-            return Process.Run(ScannerPath(), ["end", $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}"]).ExitCode;
+            return Scan(folder, ["end", $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}"]);
         }
         finally
         {
@@ -116,22 +116,38 @@ internal static partial class Program
         }
     }
 
+    /// <summary>Runs the scanner in the configured workspace folder.</summary>
+    /// <param name="folder">The scanner working directory.</param>
+    /// <param name="arguments">The scanner arguments.</param>
+    /// <returns>The scanner's exit code.</returns>
+    private static int Scan(string folder, string[] arguments)
+    {
+        var start = new ProcessStartInfo(ScannerPath()) { WorkingDirectory = folder, UseShellExecute = false };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return Process.Run(start).ExitCode;
+    }
+
     /// <summary>Finds the SonarScanner for .NET that the action installs in its own tool folder.</summary>
     /// <returns>The full path of the scanner executable.</returns>
     private static string ScannerPath() =>
         Path.Combine(GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(), "dotnet-tools", OperatingSystem.IsWindows() ? "dotnet-sonarscanner.exe" : "dotnet-sonarscanner");
 
     /// <summary>Creates an empty file at the project path of each file-based app the build recorded.</summary>
+    /// <param name="folder">The scanner working directory.</param>
     /// <returns>The files created, for removal after the scan.</returns>
     /// <remarks>
     /// The scanner drops any project whose project file is not on disk. A file-based app (dotnet run app.cs) builds an
     /// in-memory project named app.cs.csproj that never exists, so its C# would never be analyzed. The scanner only checks
     /// that the file exists; the sources and results come from the build's own analysis output.
     /// </remarks>
-    private static List<string> CreateFileBasedAppProjectStandIns()
+    private static List<string> CreateFileBasedAppProjectStandIns(string folder)
     {
         var created = new List<string>();
-        var outputDirectory = Path.Combine(".sonarqube", "out");
+        var outputDirectory = Path.Combine(folder, ".sonarqube", "out");
         if (!Directory.Exists(outputDirectory))
         {
             return created;
@@ -139,7 +155,8 @@ internal static partial class Program
 
         foreach (var projectInfo in Directory.EnumerateFiles(outputDirectory, "ProjectInfo.xml", SearchOption.AllDirectories))
         {
-            var projectPath = XDocument.Load(projectInfo).Root?.Element(ProjectInfoNamespace + "FullPath")?.Value;
+            var recordedPath = XDocument.Load(projectInfo).Root?.Element(ProjectInfoNamespace + "FullPath")?.Value;
+            var projectPath = recordedPath is null ? null : Path.GetFullPath(recordedPath, folder);
             if (projectPath is null
                 || !projectPath.EndsWith($".cs{FileBasedAppProjectSuffix}", StringComparison.OrdinalIgnoreCase)
                 || File.Exists(projectPath)
@@ -226,10 +243,10 @@ internal static partial class Program
     /// <returns>The switch, or nothing.</returns>
     private static string[] Switch(string name, string value) => value is "" ? [] : [name + value];
 
-    /// <summary>Makes a folder inside the workspace the current directory.</summary>
+    /// <summary>Resolves a folder inside the workspace.</summary>
     /// <param name="relative">The folder, relative to GITHUB_WORKSPACE.</param>
-    /// <returns>Whether the folder is inside the workspace.</returns>
-    private static bool TryEnterWorkspaceFolder(string relative)
+    /// <returns>The full folder path, or null if it is outside the workspace.</returns>
+    private static string? WorkspaceFolder(string relative)
     {
         var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         var folder = Path.GetFullPath(relative, workspace);
@@ -237,19 +254,19 @@ internal static partial class Program
         if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
         {
             Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
-            return false;
+            return null;
         }
 
-        Directory.SetCurrentDirectory(folder);
-        return true;
+        return folder;
     }
 
-    /// <summary>Rewrites cross-runner file paths in Cobertura reports under the current folder to local workspace paths.</summary>
-    private static void RewriteCoberturaPaths()
+    /// <summary>Rewrites cross-runner file paths in Cobertura reports to local workspace paths.</summary>
+    /// <param name="folder">The scanner working directory.</param>
+    private static void RewriteCoberturaPaths(string folder)
     {
         var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         Dictionary<string, string?> resolved = [with(StringComparer.Ordinal)];
-        foreach (var report in Directory.EnumerateFiles(".", "*.cobertura.xml", RecursiveReports))
+        foreach (var report in Directory.EnumerateFiles(folder, "*.cobertura.xml", RecursiveReports))
         {
             RewriteCoberturaReport(report, workspace, resolved);
         }

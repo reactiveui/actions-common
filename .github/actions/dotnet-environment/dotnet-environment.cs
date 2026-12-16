@@ -29,7 +29,7 @@ internal static partial class Program
             return UsageError;
         }
 
-        if (!TryEnterWorkspaceFolder(srcFolder))
+        if (WorkspaceFolder(srcFolder) is not { } folder)
         {
             return UsageError;
         }
@@ -37,23 +37,32 @@ internal static partial class Program
         // dotnet workload restore does not read a solution filter, so a filter restores its base solution's workloads.
         if (solutionFile.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase))
         {
+            solutionFile = Path.GetFullPath(solutionFile, folder);
             var filter = JsonSerializer.Deserialize(File.ReadAllBytes(solutionFile), SolutionFilterContext.Default.SolutionFilter)!;
             solutionFile = Path.Combine(Path.GetDirectoryName(solutionFile) ?? string.Empty, filter.Solution.Path);
         }
 
-        var found = solutionFile is not "" ? solutionFile : FindSolution();
+        var found = solutionFile is not "" ? solutionFile : FindSolution(folder);
         string[] solution = found is null ? [] : [found];
-        return Process.Run("dotnet", ["workload", "restore", .. solution, "--from-previous-sdk", "--skip-manifest-update"]).ExitCode;
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = folder, UseShellExecute = false };
+        string[] arguments = ["workload", "restore", .. solution, "--from-previous-sdk", "--skip-manifest-update"];
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return Process.Run(start).ExitCode;
     }
 
-    /// <summary>Finds the solution in the current folder, preferring .slnx over .sln.</summary>
+    /// <summary>Finds the solution in the source folder, preferring .slnx over .sln.</summary>
+    /// <param name="folder">The source folder.</param>
     /// <returns>The first solution in ordinal order, or null when there is none.</returns>
-    private static string? FindSolution()
+    private static string? FindSolution(string folder)
     {
         foreach (var pattern in (ReadOnlySpan<string>)["*.slnx", "*.sln"])
         {
             string? first = null;
-            foreach (var file in Directory.EnumerateFiles(".", pattern, SolutionSearch))
+            foreach (var file in Directory.EnumerateFiles(folder, pattern, SolutionSearch))
             {
                 if (first is null || string.CompareOrdinal(file, first) < 0)
                 {
@@ -70,10 +79,10 @@ internal static partial class Program
         return null;
     }
 
-    /// <summary>Makes a folder inside the workspace the current directory.</summary>
+    /// <summary>Resolves a folder inside the workspace.</summary>
     /// <param name="relative">The folder, relative to GITHUB_WORKSPACE.</param>
-    /// <returns>Whether the folder is inside the workspace.</returns>
-    private static bool TryEnterWorkspaceFolder(string relative)
+    /// <returns>The full folder path, or null if it is outside the workspace.</returns>
+    private static string? WorkspaceFolder(string relative)
     {
         var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         var folder = Path.GetFullPath(relative, workspace);
@@ -81,11 +90,10 @@ internal static partial class Program
         if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
         {
             Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
-            return false;
+            return null;
         }
 
-        Directory.SetCurrentDirectory(folder);
-        return true;
+        return folder;
     }
 
     /// <summary>Source-generated JSON metadata for solution filters.</summary>
