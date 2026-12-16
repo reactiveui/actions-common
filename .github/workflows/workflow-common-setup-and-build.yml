@@ -497,9 +497,7 @@ jobs:
         with:
           dependencies: ${{ env.SCAN_NUGET }}
           repository: 'true'
-          container: >-
-            ${{ needs.changes.outputs.analysis-runner == 'ubuntu-latest' ||
-            (vars.SNYK_CONTAINER_DOCKERFILE == '' && hashFiles('Dockerfile') == '') }}
+          container: ${{ needs.changes.outputs.analysis-runner == 'ubuntu-latest' || hashFiles('Dockerfile') == '' }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
           project-file: ${{ vars.SNYK_PROJECT_FILE }}
@@ -658,8 +656,7 @@ jobs:
         if: >-
           ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.environment.outcome == 'success' &&
           needs.changes.result == 'success' && needs.changes.outputs.snyk-enabled == 'true' &&
-          needs.changes.outputs.analysis-runner != 'ubuntu-latest' &&
-          (vars.SNYK_CONTAINER_DOCKERFILE != '' || hashFiles('Dockerfile') != '') }}
+          needs.changes.outputs.analysis-runner != 'ubuntu-latest' && hashFiles('Dockerfile') != '' }}
         # Report findings in the final job so they do not prevent platform coverage from being collected.
         continue-on-error: true
         uses: $/.github/actions/snyk-scans
