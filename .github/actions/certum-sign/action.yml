@@ -25,7 +25,7 @@ inputs:
     description: 'Version of the SafeSign .NET tool to install.'
     required: false
     # renovate: datasource=nuget depName=SafeSign
-    default: '1.0.0'
+    default: '1.5.0'
 
 runs:
   using: composite
