@@ -258,9 +258,8 @@ jobs:
           path: signed
 
       - name: Sign packages with Certum SimplySign (SafeSign)
-        uses: $/.github/actions/certum-sign
+        uses: $/.github/actions/simplysign
         env:
-          # Composite actions cannot declare secret inputs, so certum-sign reads these from env.
           CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
           CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
           CERTUM_CERT_FINGERPRINT: ${{ secrets.CERTUM_CERT_FINGERPRINT }}

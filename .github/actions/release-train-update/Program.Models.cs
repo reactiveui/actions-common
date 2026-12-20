@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Actions.Common.GitHub;
+using ActionsCommon;
 using static System.Environment;
 
 /// <summary>Moves a repository's ReactiveUI package versions to the train's releases through a pull request, then
@@ -69,7 +70,7 @@ internal static partial class Program
             using var installation = await api.InstallationAsync(Repository, cancellationToken).ConfigureAwait(false);
             _ = await installation.EnsureSuccessStatusCodeAsync().ConfigureAwait(false);
             var token = await api.AccessTokenAsync(installation.Content!.Id, cancellationToken).ConfigureAwait(false);
-            Console.WriteLine($"::add-mask::{token!.Token}");
+            GitHubActions.AddMask(token!.Token);
             SetEnvironmentVariable("GH_TOKEN", token.Token);
             _expires = token.ExpiresAt;
         }
@@ -447,12 +448,10 @@ internal static partial class Program
     /// <param name="Entry">The repository being updated.</param>
     /// <param name="Settings">The train settings.</param>
     /// <param name="WorkDir">The work folder.</param>
-    /// <param name="Outputs">The step output file.</param>
     /// <param name="Clock">The clock for the waits.</param>
     private sealed record UpdateRun(
         TrainEntry Entry,
         TrainSettings Settings,
         string WorkDir,
-        string Outputs,
         TimeProvider Clock);
 }

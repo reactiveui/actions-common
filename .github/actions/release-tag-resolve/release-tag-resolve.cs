@@ -1,13 +1,17 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using ActionsCommon;
 using static System.Environment;
 
 if (args is not [var bumpTag, var bumpPrerelease, var versionOverride, var tagPrefix])
 {
-    Console.WriteLine("::error::Expected the bump tag, bump pre-release, version override and tag prefix arguments.");
+    GitHubActions.Error("Expected the bump tag, bump pre-release, version override and tag prefix arguments.");
     return Program.UsageError;
 }
 
@@ -15,17 +19,17 @@ Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Dire
 
 if (Process.RunAndCaptureText("git", ["rev-parse", "HEAD"]) is not { ExitStatus.ExitCode: 0, StandardOutput: var head })
 {
-    Console.WriteLine("::error::Could not resolve the built commit SHA.");
+    GitHubActions.Error("Could not resolve the built commit SHA.");
     return 1;
 }
 
-var outputs = GetEnvironmentVariable("GITHUB_OUTPUT") ?? throw new InvalidOperationException("GITHUB_OUTPUT is not set.");
-
-File.AppendAllLines(outputs, [$"sha={head.Trim()}"]);
+var sha = head.Trim();
 
 if (versionOverride is "")
 {
-    File.AppendAllLines(outputs, [$"tag={bumpTag}", $"prerelease={(bumpPrerelease is "" ? "false" : bumpPrerelease)}"]);
+    var isBumpPrerelease = bumpPrerelease is "" ? "false" : bumpPrerelease;
+    GitHubActions.SetOutputs(("sha", sha), ("tag", bumpTag), ("prerelease", isBumpPrerelease));
+    GitHubActions.Success($"Resolved commit {sha} (tag={(bumpTag is "" ? "(none)" : bumpTag)}, prerelease={isBumpPrerelease}).");
     return 0;
 }
 
@@ -33,11 +37,15 @@ var tag = $"{tagPrefix}{versionOverride}";
 
 if (Process.Run("git", ["rev-parse", "-q", "--verify", $"refs/tags/{tag}"], silent: true) is { ExitCode: 0 })
 {
-    Console.WriteLine($"::error::Tag {tag} already exists. Refusing to re-release an existing version.");
+    GitHubActions.Error($"Tag {tag} already exists. Refusing to re-release an existing version.");
     return 1;
 }
 
-File.AppendAllLines(outputs, [$"tag={tag}", $"prerelease={(versionOverride.Contains('-', StringComparison.Ordinal) ? "true" : "false")}"]);
+var isOverridePrerelease = versionOverride.Contains('-', StringComparison.Ordinal) ? "true" : "false";
+
+GitHubActions.SetOutputs(("sha", sha), ("tag", tag), ("prerelease", isOverridePrerelease));
+
+GitHubActions.Success($"Resolved commit {sha} with override tag {tag} (prerelease={isOverridePrerelease}).");
 
 return 0;
 

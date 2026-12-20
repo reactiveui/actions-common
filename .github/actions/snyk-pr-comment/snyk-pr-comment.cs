@@ -2,6 +2,7 @@
 #:property TargetFramework=net11.0
 #:property PublishAot=false
 #:package Refit
+#:include ../GitHubActions.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -11,6 +12,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Serialization;
+using ActionsCommon;
 using Refit;
 using static System.Environment;
 
@@ -32,8 +34,8 @@ var root = Path.Combine(CurrentDirectory, "snyk-pr-comments");
 
 if (!Directory.Exists(root))
 {
-    Console.WriteLine("::notice::No Snyk results to post for this run.");
-    return;
+    GitHubActions.Notice("No Snyk results to post for this run.");
+    return 0;
 }
 
 var repository = GetEnvironmentVariable("GITHUB_REPOSITORY") ?? throw new InvalidOperationException("GITHUB_REPOSITORY is required.");
@@ -49,15 +51,14 @@ var headCommit = GetEnvironmentVariable("SNYK_PR_HEAD");
 if (!int.TryParse(GetEnvironmentVariable("SNYK_PR_NUMBER"), CultureInfo.InvariantCulture, out var number) || number <= 0
     || headCommit is not { Length: CommitLength })
 {
-    throw new InvalidOperationException("Expected a pull request number and head commit SHA.");
+    GitHubActions.Error("Expected a pull request number and head commit SHA.");
+    return 1;
 }
 
-foreach (var character in headCommit)
+if (!Program.IsLowerHex(headCommit))
 {
-    if (!char.IsAsciiHexDigitLower(character))
-    {
-        throw new InvalidOperationException("Expected a hexadecimal head commit SHA.");
-    }
+    GitHubActions.Error("Expected a hexadecimal head commit SHA.");
+    return 1;
 }
 
 var summary = new StringBuilder()
@@ -92,9 +93,11 @@ foreach (var (mode, title) in new (string, string)[]
 
 if (!hasReport)
 {
-    Console.WriteLine("::notice::No Snyk results to post for this run.");
-    return;
+    GitHubActions.Notice("No Snyk results to post for this run.");
+    return 0;
 }
+
+GitHubActions.Step($"Updating Snyk scan summary on pull request #{number}...");
 
 var api = CreateGitHubApi(token);
 
@@ -105,8 +108,8 @@ var pull = await api.PullRequestAsync(repository, number, cancellationToken);
 
 if (pull.State is not "open" || !string.Equals(pull.Head.Sha, headCommit, StringComparison.Ordinal))
 {
-    Console.WriteLine("::notice::The pull request is closed or has a newer commit. Leaving the comment unchanged.");
-    return;
+    GitHubActions.Notice("The pull request is closed or has a newer commit. Leaving the comment unchanged.");
+    return 0;
 }
 
 var body = new GitHubComment(summary.ToString());
@@ -114,13 +117,15 @@ var body = new GitHubComment(summary.ToString());
 if (commentId is { } existingId)
 {
     await api.EditCommentAsync(repository, existingId, body, cancellationToken);
-    Console.WriteLine("Updated the Snyk comment.");
+    GitHubActions.Success("Updated the Snyk comment.");
 }
 else
 {
     await api.CommentAsync(repository, number, body, cancellationToken);
-    Console.WriteLine("Posted the Snyk comment.");
+    GitHubActions.Success("Posted the Snyk comment.");
 }
+
+return 0;
 
 static async Task<long?> FindCommentAsync(IGitHubApi api, string repository, int number, CancellationToken cancellationToken)
 {
@@ -185,6 +190,22 @@ internal static partial class Program
         /// <returns>The pull request.</returns>
         [Get("/repos/{**repository}/pulls/{number}")]
         Task<GitHubPullRequest> PullRequestAsync(string repository, int number, CancellationToken cancellationToken);
+    }
+
+    /// <summary>Checks that every character is a lowercase hexadecimal digit.</summary>
+    /// <param name="value">The commit SHA string.</param>
+    /// <returns><c>true</c> when every character is <c>0-9</c> or <c>a-f</c>.</returns>
+    internal static bool IsLowerHex(string value)
+    {
+        foreach (var character in value)
+        {
+            if (!char.IsAsciiHexDigitLower(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Creates a GitHub API client that retries with GitHub's rate-limit headers.</summary>

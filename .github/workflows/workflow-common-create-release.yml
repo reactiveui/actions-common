@@ -65,7 +65,7 @@ jobs:
           stamp-version: 'false'
 
       - name: Install GitReleaseNoteGenerator
-        run: dotnet tool install -g GitReleaseNoteGenerator
+        run: dotnet tool install -g GitReleaseNoteGenerator --version 5.1.0
 
       - name: Generate release notes
         env:

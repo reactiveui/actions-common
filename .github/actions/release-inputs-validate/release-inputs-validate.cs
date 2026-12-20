@@ -1,10 +1,15 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ActionsCommon;
+
 if (args is not [var bump, var preRelease, var versionOverride])
 {
-    Console.WriteLine("::error::Expected the bump, pre-release and version override arguments.");
+    GitHubActions.Error("Expected the bump, pre-release and version override arguments.");
     return Program.UsageError;
 }
 
@@ -12,9 +17,19 @@ var error = Program.Validate(bump, preRelease, versionOverride);
 
 if (error is not null)
 {
-    Console.WriteLine($"::error::{error}");
+    GitHubActions.Error(error);
     return 1;
 }
+
+var modeDescription = (bump, preRelease, versionOverride) switch
+{
+    (not "", not "", _) => $"bump={bump}, preRelease={preRelease}",
+    (not "", "", _) => $"bump={bump}",
+    (_, _, not "") => $"versionOverride={versionOverride}",
+    _ => "CI build (no release bump or override)",
+};
+
+GitHubActions.Success($"Release inputs valid ({modeDescription}).");
 
 return 0;
 

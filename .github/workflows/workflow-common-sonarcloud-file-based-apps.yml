@@ -1,0 +1,133 @@
+name: Common SonarCloud analysis of file-based apps
+
+# For repositories whose C# is file-based apps (dotnet run app.cs) rather than a solution. The scanner wraps the
+# build, so every app is compiled and analysed; a missing token fails the job instead of skipping the analysis.
+
+on:
+  workflow_call:
+    inputs:
+      apps:
+        type: string
+        default: ''
+        description: 'Newline-separated globs, relative to the repository root, of the .cs apps to build. Leave empty when buildScript is set.'
+      buildScript:
+        type: string
+        default: ''
+        description: 'A file-based app, relative to the repository root, that builds the apps itself. Used instead of apps.'
+      buildScriptArguments:
+        type: string
+        default: ''
+        description: 'Space-separated arguments passed to buildScript.'
+      dotnetVersions:
+        type: string
+        default: ''
+        description: 'Newline-separated .NET SDK versions to install. Empty uses the defaults of the dotnet-environment action.'
+      sonarProjectKey:
+        type: string
+        default: ''
+        description: 'SonarCloud project key. Empty = <owner>_<repository>.'
+      sonarOrganization:
+        type: string
+        default: ''
+        description: 'SonarCloud organization. Empty = the repository owner.'
+      sonarExclusions:
+        type: string
+        default: ''
+        description: 'Comma-separated globs for sonar.exclusions. Empty = flag omitted.'
+      sonarCoverageExclusions:
+        type: string
+        default: '**/*Tests/**,**/*Tests.cs,**/Generated/**'
+        description: 'Comma-separated globs for sonar.coverage.exclusions. "**/*" turns off the coverage requirement.'
+      testApp:
+        type: string
+        default: ''
+        description: 'Optional file-based test app, relative to the repository root, run with Cobertura coverage before SonarCloud end.'
+      testConfig:
+        type: string
+        default: ''
+        description: 'Optional testconfig.json path, relative to the repository root, passed to testApp.'
+    secrets:
+      SONAR_TOKEN:
+        required: true
+        description: 'SonarCloud token.'
+
+permissions:
+  contents: read
+
+jobs:
+  sonarcloud:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
+    steps:
+      - name: Require one build method
+        if: (inputs.apps == '') == (inputs.buildScript == '')
+        shell: bash
+        run: |
+          echo "::error::Specify either apps or buildScript."
+          exit 2
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET Environment
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: ${{ inputs.dotnetVersions }}
+          src-folder: '.'
+          stamp-version: 'false'
+
+      - name: SonarCloud begin
+        id: sonar-begin
+        uses: $/.github/actions/sonarcloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          mode: begin
+          project-key: ${{ inputs.sonarProjectKey || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+          organization: ${{ inputs.sonarOrganization || github.repository_owner }}
+          exclusions: ${{ inputs.sonarExclusions }}
+          coverage-exclusions: ${{ inputs.sonarCoverageExclusions }}
+          working-directory: '.'
+
+      - name: Build the file-based apps
+        if: inputs.apps != ''
+        uses: $/.github/actions/dotnet-build-file-based-apps
+        with:
+          apps: ${{ inputs.apps }}
+          sonarqube-temp-path: ${{ github.workspace }}/.sonarqube
+
+      - name: Build with the repository's script
+        if: inputs.buildScript != ''
+        shell: bash
+        env:
+          BUILD_SCRIPT: ${{ inputs.buildScript }}
+          BUILD_SCRIPT_ARGUMENTS: ${{ inputs.buildScriptArguments }}
+          # MSBuild reads environment variables as properties, so every build the script starts joins the analysis.
+          SonarQubeTempPath: ${{ github.workspace }}/.sonarqube
+        # The arguments are split on spaces on purpose, so each becomes its own argument.
+        run: dotnet run --file "$BUILD_SCRIPT" -- $BUILD_SCRIPT_ARGUMENTS
+
+      - name: Run file-based tests with Cobertura coverage
+        if: inputs.testApp != ''
+        shell: bash
+        env:
+          TEST_APP: ${{ inputs.testApp }}
+          TEST_CONFIG: ${{ inputs.testConfig }}
+          TUNIT_DISABLE_ARTIFACT_UPLOAD: 'true'
+        run: dotnet run --file "$TEST_APP" -- ${TEST_CONFIG:+--config-file "$TEST_CONFIG"} --coverage --coverage-output-format cobertura --results-directory TestResults
+
+      - name: SonarCloud end
+        # A failed build still uploads partial analysis.
+        if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' }}
+        uses: $/.github/actions/sonarcloud
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          mode: end
+          project-key: ${{ inputs.sonarProjectKey || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+          working-directory: '.'

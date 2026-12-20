@@ -1,3 +1,6 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -5,6 +8,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ActionsCommon;
 using static System.Environment;
 
 return Program.Run(args);
@@ -25,7 +29,7 @@ internal static partial class Program
     {
         if (args is not [var srcFolder, var solutionFile])
         {
-            Console.WriteLine("::error::Expected the source folder and solution file arguments.");
+            GitHubActions.Error("Expected the source folder and solution file arguments.");
             return UsageError;
         }
 
@@ -51,7 +55,7 @@ internal static partial class Program
             start.ArgumentList.Add(argument);
         }
 
-        return Process.Run(start).ExitCode;
+        return GitHubActions.RunGroup($"Restore workloads for {found ?? srcFolder}", start);
     }
 
     /// <summary>Finds the solution in the source folder, preferring .slnx over .sln.</summary>
@@ -89,7 +93,7 @@ internal static partial class Program
         var inside = Path.GetRelativePath(workspace, folder);
         if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
         {
-            Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
+            GitHubActions.Error($"The folder '{relative}' is outside the workspace.");
             return null;
         }
 

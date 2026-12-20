@@ -2,6 +2,9 @@ name: .NET Environment Setup
 description: Install .NET 11 and any extra SDKs, set the .NET CLI environment, restore workloads and stamp the MinVer version.
 
 inputs:
+  xcode-version:
+    description: 'Xcode version to select on macOS before restoring Apple workloads. Empty keeps the runner default.'
+    default: ''
   dotnet-versions:
     description: 'Newline-separated list of extra .NET SDKs to install alongside .NET 11.'
     required: false
@@ -54,6 +57,13 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Select Xcode
+      if: runner.os == 'macOS' && inputs.xcode-version != ''
+      shell: bash
+      env:
+        XCODE_VERSION: ${{ inputs.xcode-version }}
+      run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
+
     - name: Setup .NET SDK
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
       with:

@@ -1,9 +1,12 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using ActionsCommon;
 using static System.Environment;
 
 return Program.Run(args);
@@ -30,8 +33,7 @@ internal static partial class Program
 
         if (args is not ["build", var srcFolder, var configuration, var solutionFile, var packageOutput])
         {
-            Console.WriteLine(
-                "::error::Expected restore or build, source folder, configuration, solution, and build output folder.");
+            GitHubActions.Error("Expected restore or build, source folder, configuration, solution, and build output folder.");
             return UsageError;
         }
 
@@ -53,7 +55,7 @@ internal static partial class Program
         var inside = Path.GetRelativePath(workspace, folder);
         if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
         {
-            Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
+            GitHubActions.Error($"The folder '{relative}' is outside the workspace.");
             return null;
         }
 
@@ -71,7 +73,7 @@ internal static partial class Program
             start.ArgumentList.Add(argument);
         }
 
-        return Process.Run(start).ExitCode;
+        return GitHubActions.RunGroup($"Run {start.FileName} in {start.WorkingDirectory}", start);
     }
 
     /// <summary>Builds an argument, leaving it out when the value is empty.</summary>

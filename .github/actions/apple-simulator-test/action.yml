@@ -1,19 +1,19 @@
 name: Apple simulator test
-description: Boot an iOS or tvOS simulator, run a test project on it with dotnet test, then shut it down. macOS runners only.
+description: Run tests on an iOS, tvOS or watchOS simulator. macOS runners only.
 
 inputs:
   project:
-    description: 'Test project, relative to the checkout.'
+    description: 'Test project relative to the checkout, or the Xcode scheme for watchOS.'
     required: true
   framework:
-    description: 'iOS or tvOS target framework to test, e.g. net11.0-ios or net11.0-tvos. It picks the simulator platform.'
+    description: 'iOS or tvOS target framework, or watchos for an Xcode scheme.'
     required: true
   configuration:
     description: 'Build configuration.'
     required: false
     default: 'Debug'
   device-name:
-    description: 'Exact simulator name, e.g. "iPhone 17". Empty picks the first iPhone or Apple TV on the newest runtime.'
+    description: 'Exact simulator name. Empty picks the first iPhone, Apple TV or Apple Watch on the matching runtime.'
     required: false
     default: ''
   boot-timeout:

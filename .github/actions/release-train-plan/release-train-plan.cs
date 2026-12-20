@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -14,13 +16,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Actions.Common.GitHub;
+using ActionsCommon;
 using static System.Environment;
 
 if (args is not [var configPath, var targets, var includeDownstream, var exclude, var releaseLevel,
     var channel, var onFailure, var dryRun])
 {
-    Console.WriteLine(
-        "::error::Expected config, targets, downstream, exclude, bump, channel, on failure, and dry run.");
+    GitHubActions.Error("Expected config, targets, downstream, exclude, bump, channel, on failure, and dry run.");
     return Program.UsageError;
 }
 
@@ -85,8 +87,7 @@ internal static partial class Program
     {
         if (!request.DryRun && !HasAppSecrets())
         {
-            Console.WriteLine(
-                "::error::Set RELEASE_TRAIN_APP_CLIENT_ID and RELEASE_TRAIN_APP_PRIVATE_KEY. See README.md.");
+            GitHubActions.Error("Set RELEASE_TRAIN_APP_CLIENT_ID and RELEASE_TRAIN_APP_PRIVATE_KEY. See README.md.");
             return Failure;
         }
 
@@ -105,15 +106,14 @@ internal static partial class Program
         var depth = levels[planned[^1]] + 1;
         if (depth > MaxLevels)
         {
-            Console.WriteLine($"::error::The plan needs {depth} levels. release-train.yml runs at most {MaxLevels}.");
+            GitHubActions.Error($"The plan needs {depth} levels. release-train.yml runs at most {MaxLevels}.");
             return Failure;
         }
 
         if (!request.DryRun
             && await MissingInstallationsAsync(planned, catalog, clock).ConfigureAwait(false) is { Count: > 0 } missing)
         {
-            Console.WriteLine(
-                $"::error::The release train GitHub App is not installed on {string.Join(", ", missing)}.");
+            GitHubActions.Error($"The release train GitHub App is not installed on {string.Join(", ", missing)}.");
             return Failure;
         }
 
@@ -124,8 +124,8 @@ internal static partial class Program
 
         await WriteOutputsAsync(catalog, levelEntries, depth, planned, levels).ConfigureAwait(false);
         var summary = Summary(request, catalog, levelEntries, selected);
-        await File.AppendAllTextAsync(GetEnvironmentVariable("GITHUB_STEP_SUMMARY")!, summary).ConfigureAwait(false);
-        Console.Write(summary);
+        await GitHubActions.AppendSummaryAsync(summary, CancellationToken.None).ConfigureAwait(false);
+        GitHubActions.Info(summary);
         return 0;
     }
 
@@ -144,7 +144,7 @@ internal static partial class Program
         if (Expand(request.Targets, catalog) is not { Count: > 0 } targeted
             || Expand(request.Exclude, catalog) is not { } excluded)
         {
-            Console.WriteLine("::error::Choose at least one repository or group to release.");
+            GitHubActions.Error("Choose at least one repository or group to release.");
             return null;
         }
 
@@ -172,7 +172,7 @@ internal static partial class Program
 
         if (selected.Count is 0)
         {
-            Console.WriteLine("::error::The exclude list removes every repository.");
+            GitHubActions.Error("The exclude list removes every repository.");
             return null;
         }
 
@@ -205,7 +205,7 @@ internal static partial class Program
             }
             else
             {
-                Console.WriteLine($"::error::{token} is not a repository or group in the config.");
+                GitHubActions.Error($"{token} is not a repository or group in the config.");
                 return null;
             }
         }
@@ -217,7 +217,7 @@ internal static partial class Program
                 continue;
             }
 
-            Console.WriteLine($"::error::A group lists {name}, which is not in the config.");
+            GitHubActions.Error($"A group lists {name}, which is not in the config.");
             return null;
         }
 
@@ -373,7 +373,7 @@ internal static partial class Program
         {
             if (Entry(name, catalog, planned, request) is not { } entry)
             {
-                Console.WriteLine($"::error::{name} has no release input for the {request.Channel} channel.");
+                GitHubActions.Error($"{name} has no release input for the {request.Channel} channel.");
                 return null;
             }
 
@@ -464,20 +464,16 @@ internal static partial class Program
             plan.Add(new(name, levels[name]));
         }
 
-        var output = new StringBuilder();
+        List<(string Name, string Value)> output = [];
         for (var level = 0; level < levelEntries.Length; level++)
         {
-            _ = output.Append(CultureInfo.InvariantCulture, $"level{level}=").Append(JsonSerializer.Serialize(
-                levelEntries[level],
-                PlanJson.Default.ListLevelEntry)).Append('\n');
+            output.Add((string.Create(CultureInfo.InvariantCulture, $"level{level}"), JsonSerializer.Serialize(levelEntries[level], PlanJson.Default.ListLevelEntry)));
         }
 
-        _ = output.Append(CultureInfo.InvariantCulture, $"depth={depth}\n");
-        _ = output.Append("settings=").Append(JsonSerializer.Serialize(
-            Settings(catalog),
-            PlanJson.Default.TrainSettings)).Append('\n');
-        _ = output.Append("plan=").Append(JsonSerializer.Serialize(plan, PlanJson.Default.ListPlanEntry)).Append('\n');
-        return File.AppendAllTextAsync(GetEnvironmentVariable("GITHUB_OUTPUT")!, output.ToString());
+        output.Add(("depth", depth.ToString(CultureInfo.InvariantCulture)));
+        output.Add(("settings", JsonSerializer.Serialize(Settings(catalog), PlanJson.Default.TrainSettings)));
+        output.Add(("plan", JsonSerializer.Serialize(plan, PlanJson.Default.ListPlanEntry)));
+        return GitHubActions.SetOutputsAsync(output, CancellationToken.None);
     }
 
     /// <summary>Builds the settings every level reads.</summary>

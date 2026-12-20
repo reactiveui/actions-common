@@ -104,6 +104,43 @@ public sealed class SonarCloudActionTests
         await Assert.That(filenames).IsEquivalentTo([outsideFile, traversal, externalNuGet, string.Empty]);
     }
 
+    /// <summary>Verifies that End leaves Sonar only the files it can read: text that exists inside the analyzed folder.</summary>
+    /// <param name="cancellationToken">Cancels the child process and file operations.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task EndLeavesOutFilesSonarCannotRead(CancellationToken cancellationToken)
+    {
+        using var workspace = new TempWorkspace();
+        var project = Path.Combine("src", SampleFolder);
+        var source = await workspace.CreateSourceFileAsync(Path.Combine(project, "Widget.cs"), cancellationToken).ConfigureAwait(false);
+        var settings = await workspace.CreateFileAsync(Path.Combine(project, "settings.json"), "{}"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+        var utf16 = await workspace.CreateFileAsync(Path.Combine(project, "Legacy.resx"), [0xFF, 0xFE, (byte)'a', 0], cancellationToken).ConfigureAwait(false);
+        var legacySource = await workspace.CreateFileAsync(Path.Combine(project, "Legacy.cs"), [0xE9], cancellationToken).ConfigureAwait(false);
+        var font = await workspace.CreateFileAsync(Path.Combine(project, "Face.ttf.z"), [0x78, 0xDA, 0xFF], cancellationToken).ConfigureAwait(false);
+        var readme = await workspace.CreateFileAsync("README.md", "Sample"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+        var missing = Path.Combine(workspace.Root, project, "obj", "NOTICES.md");
+        var list = await workspace.WriteProjectAsync(Path.Combine(workspace.Root, project), [source, settings, utf16, legacySource, font, readme, missing], cancellationToken).ConfigureAwait(false);
+
+        await workspace.RunEndAsync(ActionDll, cancellationToken).ConfigureAwait(false);
+
+        await Assert.That(await File.ReadAllLinesAsync(list, cancellationToken).ConfigureAwait(false)).IsEquivalentTo([source, settings, utf16, legacySource]);
+    }
+
+    /// <summary>Verifies that files next to the source folder stay when a project is out there too, as the scanner then analyzes both.</summary>
+    /// <param name="cancellationToken">Cancels the child process and file operations.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task EndKeepsOutsideFilesWhenAProjectIsOutside(CancellationToken cancellationToken)
+    {
+        using var workspace = new TempWorkspace();
+        var readme = await workspace.CreateFileAsync("README.md", "Sample"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+        var list = await workspace.WriteProjectAsync(Path.Combine(workspace.Root, "samples"), [readme], cancellationToken).ConfigureAwait(false);
+
+        await workspace.RunEndAsync(ActionDll, cancellationToken).ConfigureAwait(false);
+
+        await Assert.That(await File.ReadAllLinesAsync(list, cancellationToken).ConfigureAwait(false)).IsEquivalentTo([readme]);
+    }
+
     /// <summary>Finds the actions-common repository root from GITHUB_WORKSPACE, the working directory, or this file's path.</summary>
     /// <param name="sourceFile">Filled in by the compiler with this file's path.</param>
     /// <returns>The repository root path.</returns>
@@ -172,12 +209,43 @@ public sealed class SonarCloudActionTests
         /// <param name="relativePath">The workspace-relative file path.</param>
         /// <param name="cancellationToken">Cancels the file write.</param>
         /// <returns>The full path of the created file.</returns>
-        internal async Task<string> CreateSourceFileAsync(string relativePath, CancellationToken cancellationToken)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal Task<string> CreateSourceFileAsync(string relativePath, CancellationToken cancellationToken) =>
+            CreateFileAsync(relativePath, "// sample"u8.ToArray(), cancellationToken);
+
+        /// <summary>Creates a file inside the workspace.</summary>
+        /// <param name="relativePath">The workspace-relative file path.</param>
+        /// <param name="content">What the file holds.</param>
+        /// <param name="cancellationToken">Cancels the file write.</param>
+        /// <returns>The full path of the created file.</returns>
+        internal async Task<string> CreateFileAsync(string relativePath, byte[] content, CancellationToken cancellationToken)
         {
             var fullPath = Path.Combine(Root, relativePath);
             _ = Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-            await File.WriteAllTextAsync(fullPath, "// sample", cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(fullPath, content, cancellationToken).ConfigureAwait(false);
             return fullPath;
+        }
+
+        /// <summary>
+        /// Writes what the scanner records for one built project, in the folders its SonarQube.Integration.targets uses: where the
+        /// project is, under out, and its files, under conf.
+        /// </summary>
+        /// <param name="projectFolder">The project's folder.</param>
+        /// <param name="files">The project's files.</param>
+        /// <param name="cancellationToken">Cancels the file writes.</param>
+        /// <returns>The full path of the list of files.</returns>
+        internal async Task<string> WriteProjectAsync(string projectFolder, string[] files, CancellationToken cancellationToken)
+        {
+            XNamespace scanner = "http://www.sonarsource.com/msbuild/integration/2015/1";
+            var output = Path.Combine(Root, "src", ".sonarqube", "out", "0");
+            _ = Directory.CreateDirectory(output);
+            var info = new XDocument(new XElement(scanner + "ProjectInfo", new XElement(scanner + "FullPath", Path.Combine(projectFolder, "Sample.csproj"))));
+            await File.WriteAllTextAsync(Path.Combine(output, "ProjectInfo.xml"), info.ToString(), cancellationToken).ConfigureAwait(false);
+            var settings = Path.Combine(Root, "src", ".sonarqube", "conf", "0");
+            _ = Directory.CreateDirectory(settings);
+            var list = Path.Combine(settings, "FilesToAnalyze.txt");
+            await File.WriteAllLinesAsync(list, files, cancellationToken).ConfigureAwait(false);
+            return list;
         }
 
         /// <summary>Writes a minimal Cobertura report under TestResults/collected inside the workspace.</summary>

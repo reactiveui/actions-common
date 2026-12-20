@@ -1,0 +1,120 @@
+name: Common .NET build and test on one runner
+
+permissions:
+  contents: read
+
+# The same build and test steps as the jobs in workflow-common-setup-and-build.yml, on the runner the caller names. A caller runs it on several
+# runners with a matrix on the job that uses it.
+concurrency:
+  # The runner and solution file keep matrix legs or multiple calls from one caller workflow from cancelling each other.
+  group: common-build-and-test-${{ github.workflow }}-${{ inputs.runner }}-${{ inputs.srcFolder }}-${{ inputs.solutionFile }}-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') }}
+
+on:
+  workflow_call:
+    inputs:
+      enabled:
+        type: boolean
+        default: true
+        description: Whether to run the build and test job.
+      runner:
+        required: true
+        type: string
+        description: 'Runner label to build and test on, e.g. ubuntu-24.04-arm.'
+      srcFolder:
+        type: string
+        default: 'src'
+        description: 'Folder containing the solution'
+      solutionFile:
+        type: string
+        default: ''
+        description: 'Solution or solution filter, relative to srcFolder'
+      configuration:
+        type: string
+        default: 'Release'
+        description: 'Build configuration'
+      dotnetVersions:
+        type: string
+        default: ''
+        description: 'Extra SDKs to install alongside .NET 11, one per line.'
+      xcodeVersion:
+        type: string
+        default: ''
+        description: 'Xcode version on Apple runners. Empty keeps the runner default.'
+      installWorkloads:
+        type: boolean
+        default: false
+        description: 'Restore the workloads required by the solution.'
+      minverTagPrefix:
+        type: string
+        default: ''
+        description: 'MinVer tag prefix'
+      enableDetailedTestLogging:
+        type: boolean
+        default: false
+        description: 'Enable MTP diagnostic logging (Trace-level .diag files, sync writes, --output Detailed). Turn on to debug a hang or crash.'
+      testTimeout:
+        type: string
+        default: ''
+        description: 'Optional global MTP test timeout (format [h|m|s], e.g. "5m"). Empty = no timeout.'
+
+jobs:
+  # Only a macOS runner checks whether the change can affect macOS; other runners always build.
+  changes:
+    if: inputs.enabled && (startsWith(inputs.runner, 'macos-') || startsWith(inputs.runner, 'xcode-'))
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Detect macOS changes
+        id: changes
+        uses: $/.github/actions/detect-changes
+        with:
+          checkout: 'false'
+
+  build-and-test:
+    needs: changes
+    if: ${{ !cancelled() && inputs.enabled && (!(startsWith(inputs.runner, 'macos-') || startsWith(inputs.runner, 'xcode-')) || needs.changes.outputs.macos == 'true') }}
+    runs-on: ${{ inputs.runner }}
+    env:
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET Environment
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: ${{ inputs.dotnetVersions }}
+          xcode-version: ${{ inputs.xcodeVersion }}
+          install-workloads: ${{ inputs.installWorkloads }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          minver-tag-prefix: ${{ inputs.minverTagPrefix }}
+
+      - name: Build
+        uses: $/.github/actions/dotnet-build
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          create-packages: 'false'
+
+      - name: Test
+        uses: $/.github/actions/dotnet-test
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
+          test-timeout: ${{ inputs.testTimeout }}
+          artifact-suffix: '-${{ inputs.runner }}'

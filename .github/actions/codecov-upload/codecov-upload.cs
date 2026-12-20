@@ -1,17 +1,20 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 #:package Refit
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
 using System.Security.Cryptography;
+using ActionsCommon;
 using Refit;
 using static System.Environment;
 
 if (args is not [var coverageFolder, var cliUrl, var cliPath])
 {
-    Console.WriteLine("::error::Expected the coverage folder, Codecov CLI URL and Codecov CLI path arguments.");
+    GitHubActions.Error("Expected the coverage folder, Codecov CLI URL and Codecov CLI path arguments.");
     return Program.UsageError;
 }
 
@@ -24,13 +27,22 @@ Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Dire
 
 if (!Directory.Exists(coverageFolder))
 {
-    Console.WriteLine($"::error::Coverage folder '{coverageFolder}' does not exist.");
+    GitHubActions.Error($"Coverage folder '{coverageFolder}' does not exist.");
     return 1;
 }
 
 var reports = Directory.GetFiles(coverageFolder, "*.cobertura.xml", Program.Recursive);
 
 Array.Sort(reports, StringComparer.Ordinal);
+
+if (reports.Length == 0)
+{
+    GitHubActions.Warning($"No Cobertura reports found under '{coverageFolder}'.");
+}
+else
+{
+    GitHubActions.Info($"Found {reports.Length} Cobertura reports under '{coverageFolder}'.");
+}
 
 // A secret saved with a trailing newline is not a valid HTTP header value, so the CLI rejects it.
 if (GetEnvironmentVariable(Program.TokenVariable) is { } token)
@@ -46,7 +58,7 @@ foreach (var report in reports)
     arguments.Add(report);
 }
 
-return (await Process.RunAsync(cliPath, arguments).ConfigureAwait(false)).ExitCode;
+return await GitHubActions.RunGroupAsync("Upload coverage to Codecov", cliPath, arguments).ConfigureAwait(false);
 
 /// <summary>Downloads Codecov's standalone CLI and uploads every Cobertura coverage report under a folder.</summary>
 internal static partial class Program
@@ -110,7 +122,7 @@ internal static partial class Program
         var expected = Convert.FromHexString(separator < 0 ? checksumFile.Trim() : checksumFile[..separator]);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(binary), expected))
         {
-            Console.WriteLine($"::error::The Codecov CLI from {url} does not match its published SHA-256.");
+            GitHubActions.Error($"The Codecov CLI from {url} does not match its published SHA-256.");
             return false;
         }
 
@@ -123,7 +135,7 @@ internal static partial class Program
         await using var stream = new FileStream(path, options);
         await stream.WriteAsync(binary).ConfigureAwait(false);
 
-        Console.WriteLine($"Codecov CLI from {url} matches its published SHA-256.");
+        GitHubActions.Success($"Codecov CLI from {url} matches its published SHA-256.");
         return true;
     }
 }

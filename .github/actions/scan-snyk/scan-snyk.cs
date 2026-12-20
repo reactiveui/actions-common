@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -10,7 +12,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using ActionsCommon;
 using static System.Environment;
 
 const int UsageError = 2;
@@ -33,7 +35,7 @@ const string Image = "snyk-scan:ci";
 
 if (args is not [var scanMode, var scanTarget, var scanOption, var scanDirectory, var scanSkipReason])
 {
-    Console.WriteLine("::error::Expected the scan mode, target, option, directory and skip reason.");
+    GitHubActions.Error("Expected the scan mode, target, option, directory and skip reason.");
     return UsageError;
 }
 
@@ -81,19 +83,20 @@ if (!findings)
     return Program.NoFindings;
 }
 
-if (GetEnvironmentVariable("GITHUB_OUTPUT") is { Length: > 0 } outputPath)
+if (GetEnvironmentVariable("GITHUB_OUTPUT") is { Length: > 0 })
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(OutputTimeoutSeconds));
-    await File.AppendAllLinesAsync(outputPath, ["findings=true"], timeout.Token);
+    await GitHubActions.SetOutputsAsync([("findings", "true")], timeout.Token);
 }
 
-Console.WriteLine("::error::Snyk reported findings. See the scan summaries.");
+GitHubActions.Error("Snyk reported findings. See the scan summaries.");
 
 return Program.HasFindings;
 
 static async Task<bool> ScanAsync(string mode, string target, string option, string directory, string skipReason, CancellationToken cancellationToken)
 {
     var (title, showDetails) = DescribeScan(mode);
+    GitHubActions.Step($"Running Snyk scan for {title}");
     var commentPath = ScanCommentPath(mode);
 
     if (skipReason.Length > 0)
@@ -184,8 +187,7 @@ static async Task<int> BuildContainerAsync(string workingDirectory, string docke
     var build = Program.Command("docker", workingDirectory, ["build", "--file", dockerfile, "--tag", Image, context]);
     _ = build.Environment.Remove("SNYK_TOKEN");
     _ = build.Environment.Remove("SNYK_CFG_ORG");
-    var result = await Process.RunAsync(build, cancellationToken);
-    return result.ExitCode;
+    return await GitHubActions.RunGroupAsync($"Build container image {Image}", build, reportFailure: false, cancellationToken: cancellationToken);
 }
 
 static List<string> CreateScanArguments(string mode, string target, string option, string reportPath, SnykDestination destination)
@@ -368,6 +370,7 @@ internal static partial class Program
         var result = await Process.RunAndCaptureTextAsync(command, cancellationToken);
         if (echo)
         {
+            using var group = GitHubActions.Group("Snyk scan output");
             await Console.Out.WriteAsync(result.StandardOutput.AsMemory(), cancellationToken);
             await Console.Error.WriteAsync(result.StandardError.AsMemory(), cancellationToken);
         }
@@ -396,7 +399,7 @@ internal static partial class Program
         (string Badge, string? Path) comment,
         CancellationToken cancellationToken)
     {
-        Console.WriteLine($"::{(warning ? "warning" : "notice")} title=Snyk {title}::{status.Text}");
+        GitHubActions.Annotate(warning ? "warning" : "notice", status.Text, title: $"Snyk {title}");
         var summaryPath = GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
         if (string.IsNullOrEmpty(summaryPath) && comment.Path is null)
         {
@@ -418,7 +421,7 @@ internal static partial class Program
             }
             catch (JsonException)
             {
-                Console.WriteLine("::warning title=Snyk summary::Could not read the SARIF findings.");
+                GitHubActions.Warning("Could not read the SARIF findings.", title: "Snyk summary");
                 _ = summary.AppendLine("The SARIF findings could not be read. See the job log.");
             }
         }
@@ -430,7 +433,7 @@ internal static partial class Program
         var body = summary.AppendLine().ToString();
         if (summaryPath is { Length: > 0 })
         {
-            await File.AppendAllTextAsync(summaryPath, $"### Snyk: {title}\n\n{body}", cancellationToken);
+            await GitHubActions.AppendSummaryAsync($"### Snyk: {title}\n\n{body}", cancellationToken);
         }
 
         if (comment.Path is not { } path)
@@ -481,11 +484,11 @@ internal static partial class Program
             if (error is null)
             {
                 published++;
-                Console.WriteLine($"Published {destination.Repository}:{manifest.Path}");
+                GitHubActions.Success($"Published {destination.Repository}:{manifest.Path}");
                 continue;
             }
 
-            Console.WriteLine($"::warning title=Snyk publication::{manifest.Path}: {error}");
+            GitHubActions.Warning($"{manifest.Path}: {error}", title: "Snyk publication", file: manifest.Path);
             _ = failures.AppendLine(CultureInfo.InvariantCulture, $"- {Escape(manifest.Path)}: {error}");
         }
 
@@ -607,7 +610,7 @@ internal static partial class Program
     /// </remarks>
     private static string DescribeFailure(string output, bool includeDetail)
     {
-        var lines = AnsiEscape().Replace(output, string.Empty).Split('\n', StringSplitOptions.TrimEntries);
+        var lines = GitHubActions.StripAnsi(output).Split('\n', StringSplitOptions.TrimEntries);
         var start = Array.FindIndex(lines, static line => line.StartsWith(ErrorPrefix, StringComparison.Ordinal));
         if (start < 0)
         {
@@ -829,10 +832,6 @@ internal static partial class Program
         writer.WriteString("targetReference", destination.Reference);
         writer.WriteEndObject();
     }
-
-    /// <summary>Matches terminal colour and cursor codes in Snyk's output.</summary>
-    [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
-    private static partial Regex AnsiEscape();
 
     /// <summary>The union of the dependency graphs of every target framework of one project file.</summary>
     private sealed class MergedGraph

@@ -1,6 +1,7 @@
 #!/usr/bin/env -S dotnet run --file
 #:property TargetFramework=net11.0
 #:property PublishAot=false
+#:include ../GitHubActions.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -8,6 +9,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using ActionsCommon;
 
 return await Program.RunAsync(args).ConfigureAwait(false);
 
@@ -61,13 +63,13 @@ internal static partial class Program
         if (args is not [var project, var framework, var configuration, var apiLevel, var target, var abi, var bootTimeout]
             || !int.TryParse(bootTimeout, NumberStyles.None, CultureInfo.InvariantCulture, out var bootSeconds))
         {
-            Console.WriteLine("::error::Expected the project, framework, configuration, API level, target, ABI and boot timeout arguments.");
+            GitHubActions.Error("Expected the project, framework, configuration, API level, target, ABI and boot timeout arguments.");
             return UsageError;
         }
 
         if (!OperatingSystem.IsLinux() || (Environment.GetEnvironmentVariable("ANDROID_HOME") ?? Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT")) is not { } sdk)
         {
-            Console.WriteLine("::error::The Android emulator test needs a Linux runner with ANDROID_HOME or ANDROID_SDK_ROOT set.");
+            GitHubActions.Error("The Android emulator test needs a Linux runner with ANDROID_HOME or ANDROID_SDK_ROOT set.");
             return UsageError;
         }
 
@@ -132,7 +134,10 @@ internal static partial class Program
         }
         catch (UnauthorizedAccessException)
         {
-            return await RunStepAsync("Allow this user to use KVM", new("sudo", ["setfacl", "-m", $"u:{Environment.UserName}:rw", KvmDevice]), cancellationToken).ConfigureAwait(false);
+            return await GitHubActions.TryRunGroupAsync(
+                "Allow this user to use KVM",
+                new("sudo", ["setfacl", "-m", $"u:{Environment.UserName}:rw", KvmDevice]),
+                cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -143,7 +148,7 @@ internal static partial class Program
     /// <exception cref="InvalidOperationException">The emulator did not start.</exception>
     private static Process StartEmulator(string sdk, string avdHome)
     {
-        Console.WriteLine($"Starting {DeviceName} as {Serial}.");
+        GitHubActions.Step($"Starting Android emulator {DeviceName} ({Serial})...");
         string[] options = ["-avd", DeviceName, "-port", EmulatorPort.ToString(CultureInfo.InvariantCulture)];
 
         // Guest rendering needs no host graphics libraries; swiftshader_indirect crashes on some hosts.
@@ -170,7 +175,7 @@ internal static partial class Program
             {
                 if (emulator.HasExited)
                 {
-                    Console.WriteLine("::error::The emulator exited before it booted.");
+                    GitHubActions.Error("The emulator exited before it booted.");
                     return false;
                 }
 
@@ -179,13 +184,13 @@ internal static partial class Program
                     continue;
                 }
 
-                Console.WriteLine($"{Serial} has booted.");
+                GitHubActions.Success($"Emulator {Serial} has booted.");
                 return true;
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            Console.WriteLine($"::error::The emulator did not boot within {timeout}.");
+            GitHubActions.Error($"The emulator did not boot within {timeout}.");
         }
 
         return false;
@@ -206,8 +211,7 @@ internal static partial class Program
 
         // ANDROID_SERIAL tells adb, and the projects that check it, which device to use.
         start.Environment["ANDROID_SERIAL"] = Serial;
-        var status = await Process.RunAsync(start, cancellationToken).ConfigureAwait(false);
-        return status.ExitCode;
+        return await GitHubActions.RunGroupAsync($"Run tests on {Serial} ({framework})", start, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Asks the emulator to exit and stops it if it does not.</summary>
@@ -260,42 +264,23 @@ internal static partial class Program
     /// <exception cref="InvalidOperationException">The command did not start.</exception>
     private static async Task<bool> RunAnsweredAsync(string title, ProcessStartInfo start, string answer, int answers, CancellationToken cancellationToken)
     {
-        Console.WriteLine($"::group::{title}");
-        start.RedirectStandardInput = true;
-        using var process = Process.Start(start) ?? throw new InvalidOperationException($"{start.FileName} did not start.");
-        for (var index = 0; index < answers; index++)
+        int exitCode;
+        using (GitHubActions.Group(title))
         {
-            await process.StandardInput.WriteLineAsync(answer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            start.RedirectStandardInput = true;
+            using var process = Process.Start(start) ?? throw new InvalidOperationException($"{start.FileName} did not start.");
+            for (var index = 0; index < answers; index++)
+            {
+                await process.StandardInput.WriteLineAsync(answer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            }
+
+            process.StandardInput.Close();
+            exitCode = (await process.WaitForExitStatusAsync(cancellationToken).ConfigureAwait(false)).ExitCode;
         }
 
-        process.StandardInput.Close();
-        var status = await process.WaitForExitStatusAsync(cancellationToken).ConfigureAwait(false);
-        Console.WriteLine("::endgroup::");
-        return Report(title, status.ExitCode);
-    }
-
-    /// <summary>Runs one command in a log group and reports a failure.</summary>
-    /// <param name="title">The log group title.</param>
-    /// <param name="start">The command to run.</param>
-    /// <param name="cancellationToken">Cancels the command.</param>
-    /// <returns>Whether the command exited with 0.</returns>
-    private static async Task<bool> RunStepAsync(string title, ProcessStartInfo start, CancellationToken cancellationToken)
-    {
-        Console.WriteLine($"::group::{title}");
-        var status = await Process.RunAsync(start, cancellationToken).ConfigureAwait(false);
-        Console.WriteLine("::endgroup::");
-        return Report(title, status.ExitCode);
-    }
-
-    /// <summary>Reports a failed step.</summary>
-    /// <param name="title">The step title.</param>
-    /// <param name="exitCode">The step's exit code.</param>
-    /// <returns>Whether the step succeeded.</returns>
-    private static bool Report(string title, int exitCode)
-    {
         if (exitCode != 0)
         {
-            Console.WriteLine($"::error::{title} failed with exit code {exitCode}.");
+            GitHubActions.Error($"{title} failed with exit code {exitCode}.");
         }
 
         return exitCode == 0;
