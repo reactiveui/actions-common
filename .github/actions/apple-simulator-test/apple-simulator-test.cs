@@ -110,7 +110,6 @@ internal static partial class Program
     {
         if (await FindRuntimeAsync(platform, cancellationToken).ConfigureAwait(false) is not { } runtime)
         {
-            GitHubActions.Error($"No {platform.Name} simulator runtime matches the selected Xcode's SDK.");
             return null;
         }
 
@@ -134,16 +133,55 @@ internal static partial class Program
     private static async Task<SimulatorRuntime?> FindRuntimeAsync(SimulatorPlatform platform, CancellationToken cancellationToken)
     {
         var sdk = Version.Parse((await ReadAsync(new("xcrun", ["--sdk", platform.SdkName, "--show-sdk-version"]), cancellationToken).ConfigureAwait(false)).Trim());
-        if (await ListRuntimeAsync(platform, sdk, cancellationToken).ConfigureAwait(false) is { } installed)
-        {
-            return installed;
-        }
+        return await ListRuntimeAsync(platform, sdk, cancellationToken).ConfigureAwait(false)
+            ?? await DownloadRuntimeAsync(platform, sdk, cancellationToken).ConfigureAwait(false);
+    }
 
-        var downloaded = await GitHubActions.TryRunGroupAsync(
-            $"Download the {platform.Name} {sdk} simulator runtime",
-            new("xcodebuild", ["-downloadPlatform", platform.Name]),
-            cancellationToken).ConfigureAwait(false);
-        return downloaded ? await ListRuntimeAsync(platform, sdk, cancellationToken).ConfigureAwait(false) : null;
+    /// <summary>Retries the catalog download when Xcode cannot reach Apple's simulator service.</summary>
+    /// <param name="platform">The selected simulator platform.</param>
+    /// <param name="sdk">The SDK selected by Xcode.</param>
+    /// <param name="cancellationToken">Cancels downloads and runtime checks.</param>
+    /// <returns>The matching installed runtime, or null after reporting the failure.</returns>
+    private static async Task<SimulatorRuntime?> DownloadRuntimeAsync(SimulatorPlatform platform, Version sdk, CancellationToken cancellationToken)
+    {
+        const int MaxAttempts = 3;
+        const int DownloadFailure = 70;
+        const int RetrySeconds = 15;
+        var runtime = $"{platform.Name} {sdk} simulator runtime";
+        var attempt = 0;
+        while (true)
+        {
+            attempt++;
+            var exitCode = await GitHubActions.RunGroupAsync(
+                $"Download the {runtime} (attempt {attempt} of {MaxAttempts})",
+                new("xcodebuild", ["-downloadPlatform", platform.Name]),
+                reportFailure: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (exitCode == 0)
+            {
+                var installed = await ListRuntimeAsync(platform, sdk, cancellationToken).ConfigureAwait(false);
+                if (installed is null)
+                {
+                    GitHubActions.Error($"Xcode finished downloading but simctl lists no available {runtime}.");
+                }
+
+                return installed;
+            }
+
+            if (exitCode != DownloadFailure || attempt == MaxAttempts)
+            {
+                GitHubActions.Error($"Xcode could not download the {runtime} (exit {exitCode}). See the download log for attempt {attempt}.");
+                return null;
+            }
+
+            GitHubActions.Warning($"Xcode failed to download the {runtime} (exit {exitCode}). Retrying after a runtime check.");
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(RetrySeconds * attempt));
+            _ = await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false);
+            if (await ListRuntimeAsync(platform, sdk, cancellationToken).ConfigureAwait(false) is { } available)
+            {
+                return available;
+            }
+        }
     }
 
     /// <summary>Lists the available simulator runtimes and picks the one of the platform whose major and minor version are the SDK's.</summary>
