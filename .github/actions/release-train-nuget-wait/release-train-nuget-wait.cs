@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -6,10 +8,11 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ActionsCommon;
 
 if (args is not [var releasePath, var timeoutMinutes])
 {
-    Console.WriteLine("::error::Expected the release file and timeout arguments.");
+    GitHubActions.Error("Expected the release file and timeout arguments.");
     return Program.UsageError;
 }
 
@@ -70,11 +73,11 @@ internal static partial class Program
                     missing.Add($"{id} {version}");
                 }
 
-                Console.WriteLine($"::error::NuGet did not list {string.Join(", ", missing)} within {timeoutMinutes} minutes.");
+                GitHubActions.Error($"NuGet did not list {string.Join(", ", missing)} within {timeoutMinutes} minutes.");
                 return Failure;
             }
 
-            Console.WriteLine($"Waiting for NuGet to list {pending.Count} package(s).");
+            GitHubActions.Step($"Waiting for NuGet to list {pending.Count} package(s).");
             await WaitAsync(clock, timeout.Token).ConfigureAwait(false);
         }
     }
@@ -113,13 +116,13 @@ internal static partial class Program
                 // List<string>.Contains compares strings ordinally.
                 if (index?.Versions?.Contains(version) is true)
                 {
-                    Console.WriteLine($"{id} {version} is on NuGet.");
+                    GitHubActions.Success($"{id} {version} is on NuGet.");
                     _ = pending.Remove(id);
                 }
             }
             catch (HttpRequestException exception)
             {
-                Console.WriteLine($"{id}: {exception.Message}");
+                GitHubActions.Info($"{id}: {exception.Message}");
             }
         }
     }

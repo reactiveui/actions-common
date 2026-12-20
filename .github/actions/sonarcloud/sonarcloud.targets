@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- Benchmarks ship to nobody and often share files with the tests. As product code, Sonar counts those files twice. -->
+  <Target Name="MarkBenchmarksAsTests" BeforeTargets="SonarCategoriseProject">
+    <ItemGroup>
+      <_BenchmarkLibrary Include="@(PackageReference)" Condition="'%(Identity)' == 'BenchmarkDotNet'" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(SonarQubeTestProject)' == '' and '@(_BenchmarkLibrary)' != ''">
+      <SonarQubeTestProject>true</SonarQubeTestProject>
+    </PropertyGroup>
+  </Target>
+
+</Project>

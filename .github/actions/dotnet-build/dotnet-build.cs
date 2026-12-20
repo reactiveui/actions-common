@@ -1,8 +1,11 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
+using ActionsCommon;
 using static System.Environment;
 
 const int UsageError = 2;
@@ -11,7 +14,7 @@ const string Dotnet = "dotnet";
 
 if (args is not [])
 {
-    Console.WriteLine("::error::Expected no arguments. The inputs come from the SRC_FOLDER, SOLUTION_FILE, CONFIGURATION, RESTORE_ONLY, CREATE_PACKAGES and PACKAGE_OUTPUT environment variables.");
+    GitHubActions.Error("Expected no arguments. The inputs come from the SRC_FOLDER, SOLUTION_FILE, CONFIGURATION, RESTORE_ONLY, CREATE_PACKAGES and PACKAGE_OUTPUT environment variables.");
     return UsageError;
 }
 
@@ -35,6 +38,8 @@ var sourceDirectory = Path.GetFullPath(srcFolder, workspace);
 
 Directory.SetCurrentDirectory(sourceDirectory);
 
+var targetLabel = solutionFile is "" ? srcFolder : solutionFile;
+
 string[] target = solutionFile is "" ? [] : [Path.GetFullPath(solutionFile, sourceDirectory)];
 
 using var cancellation = new CancellationTokenSource();
@@ -50,22 +55,49 @@ var buildConfiguration = configuration is "" && restoreOnly is not "true" ? "Rel
 
 string[] restoreConfiguration = buildConfiguration is "" ? [] : [$"-p:Configuration={buildConfiguration}"];
 
-var restore = await Process.RunAsync(Dotnet, ["restore", .. restoreConfiguration, .. target], cancellationToken: cancellation.Token);
+var restoreExit = await GitHubActions.RunGroupAsync(
+    $"Restore {targetLabel}",
+    Dotnet,
+    ["restore", .. restoreConfiguration, .. target],
+    cancellationToken: cancellation.Token).ConfigureAwait(false);
 
-if (restore.ExitCode is not 0 || restoreOnly is "true")
+if (restoreExit is not 0 || restoreOnly is "true")
 {
-    return restore.ExitCode;
+    if (restoreExit is 0)
+    {
+        GitHubActions.Success($"Restored {targetLabel}.");
+    }
+
+    return restoreExit;
 }
 
-var build = await Process.RunAsync(Dotnet, ["build", "--no-restore", "--configuration", buildConfiguration, .. target], cancellationToken: cancellation.Token);
+var buildExit = await GitHubActions.RunGroupAsync(
+    $"Build {targetLabel} ({buildConfiguration})",
+    Dotnet,
+    ["build", "--no-restore", "--configuration", buildConfiguration, .. target],
+    cancellationToken: cancellation.Token).ConfigureAwait(false);
 
-if (build.ExitCode is not 0 || createPackages is not "true")
+if (buildExit is not 0 || createPackages is not "true")
 {
-    return build.ExitCode;
+    if (buildExit is 0)
+    {
+        GitHubActions.Success($"Built {targetLabel} ({buildConfiguration}).");
+    }
+
+    return buildExit;
 }
 
 string[] packOptions = packageOutput is "" ? ["-m:1"] : ["--output", Path.GetFullPath(packageOutput, workspace)];
 
-var pack = await Process.RunAsync(Dotnet, ["pack", "--no-build", "--configuration", buildConfiguration, .. target, .. packOptions], cancellationToken: cancellation.Token);
+var packExit = await GitHubActions.RunGroupAsync(
+    $"Pack {targetLabel} ({buildConfiguration})",
+    Dotnet,
+    ["pack", "--no-build", "--configuration", buildConfiguration, .. target, .. packOptions],
+    cancellationToken: cancellation.Token).ConfigureAwait(false);
 
-return pack.ExitCode;
+if (packExit is 0)
+{
+    GitHubActions.Success($"Built and packed {targetLabel} ({buildConfiguration}).");
+}
+
+return packExit;

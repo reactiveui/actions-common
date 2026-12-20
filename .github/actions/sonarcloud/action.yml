@@ -29,7 +29,7 @@ inputs:
     required: false
     default: ''
   exclusions:
-    description: 'Comma-separated glob list for sonar.exclusions (files Sonar fully ignores). **/TestResults/** is always added.'
+    description: 'Comma-separated file exclusions. TestResults, test runner settings and JSON in test folders are always excluded.'
     required: false
     default: ''
   coverage-exclusions:
@@ -69,7 +69,7 @@ runs:
         distribution: temurin
         java-version: '25'
 
-    - name: Install (or update) dotnet-sonarscanner global tool
+    - name: Install SonarScanner for this job
       if: inputs.mode == 'begin'
       shell: bash
       # The tool stays in a folder of its own, so later steps keep their PATH.

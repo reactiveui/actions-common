@@ -1,3 +1,6 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -9,6 +12,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using ActionsCommon;
 using Microsoft.Extensions.FileSystemGlobbing;
 using static System.Environment;
 
@@ -39,7 +43,7 @@ internal static partial class Program
     {
         if (args is not [var srcFolder, var solutionFile, var configuration, var detailedLogging, var testTimeout, var testProjects, var collectCrashDumps])
         {
-            Console.WriteLine("::error::Expected the source folder, solution file, configuration, detailed logging, test timeout, test projects and crash dump arguments.");
+            GitHubActions.Error("Expected the source folder, solution file, configuration, detailed logging, test timeout, test projects and crash dump arguments.");
             return UsageError;
         }
 
@@ -50,8 +54,7 @@ internal static partial class Program
 
         if (!File.Exists(Path.Combine(folder, "testconfig.json")))
         {
-            Console.WriteLine(
-                $"::error::MTP requires '{srcFolder}/testconfig.json' (manages coverage and execution). "
+            GitHubActions.Error($"MTP requires '{srcFolder}/testconfig.json' (manages coverage and execution). "
                 + "See https://learn.microsoft.com/en-us/dotnet/core/testing/microsoft-testing-platform-extensions-code-coverage");
             return Failure;
         }
@@ -64,7 +67,7 @@ internal static partial class Program
         {
             if (solutionPath is null)
             {
-                Console.WriteLine("::error::test-projects needs a solution to choose projects from; set solution-file.");
+                GitHubActions.Error("test-projects needs a solution to choose projects from; set solution-file.");
                 return Failure;
             }
 
@@ -86,7 +89,7 @@ internal static partial class Program
             start.ArgumentList.Add(argument);
         }
 
-        return Process.Run(start).ExitCode;
+        return GitHubActions.RunGroup($"Run tests in {srcFolder} ({configuration})", start);
     }
 
     /// <summary>Chooses the optional test run arguments.</summary>
@@ -132,7 +135,7 @@ internal static partial class Program
 
         if (projects is [])
         {
-            Console.WriteLine($"::error::No project in {baseSolution} matches test-projects: {string.Join(", ", patterns)}");
+            GitHubActions.Error($"No project in {baseSolution} matches test-projects: {string.Join(", ", patterns)}");
             return null;
         }
 
@@ -140,10 +143,10 @@ internal static partial class Program
         var filterPath = Path.Combine(root, "ci-test-projects.slnf");
         File.WriteAllBytes(filterPath, JsonSerializer.SerializeToUtf8Bytes(new(new(Path.GetFileName(baseSolution), [.. projects])), SolutionFilterContext.Default.SolutionFilter));
 
-        Console.WriteLine($"Testing {projects.Count} project(s) matching test-projects:");
+        GitHubActions.Step($"Testing {projects.Count} project(s) matching test-projects:");
         foreach (var project in projects)
         {
-            Console.WriteLine($"  {project}");
+            GitHubActions.Detail("Project", project);
         }
 
         return filterPath;
@@ -253,7 +256,7 @@ internal static partial class Program
         var inside = Path.GetRelativePath(workspace, folder);
         if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
         {
-            Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
+            GitHubActions.Error($"The folder '{relative}' is outside the workspace.");
             return null;
         }
 

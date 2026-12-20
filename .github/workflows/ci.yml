@@ -48,6 +48,10 @@ jobs:
       - name: Build every action script
         uses: $/.github/actions/validate-scripts
 
+      - name: Test GitHub workflow commands and outputs
+        shell: bash
+        run: dotnet run --file .github/tests/GitHubActionsTests.cs -- --no-ansi --progress off
+
       - name: Test the SonarCloud action script
         shell: bash
         run: dotnet run --file .github/tests/SonarCloudActionTests.cs -- --no-ansi --progress off
@@ -56,6 +60,23 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: /language:csharp
+
+  build-windows:
+    name: Build action scripts on Windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+      - uses: $/.github/actions/validate-scripts
+      - name: Test GitHub workflow commands and outputs
+        shell: bash
+        run: dotnet run --file .github/tests/GitHubActionsTests.cs -- --no-ansi --progress off
 
   analyze-actions:
     name: Analyze GitHub Actions with CodeQL
@@ -85,18 +106,12 @@ jobs:
   ci-result:
     name: ci-result
     if: always()
-    needs: [analyze-csharp, analyze-actions]
+    needs: [analyze-csharp, build-windows, analyze-actions]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read # check out the local action
+    permissions: {}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
       - name: Require every job
-        uses: ./.github/actions/ci-result
+        uses: $/.github/actions/ci-result
         with:
           needs: ${{ toJSON(needs) }}
           fail-on-skipped: 'true'

@@ -41,6 +41,51 @@ on:
         default: true
         description: 'Run tests + collect coverage on each OS'
 
+      androidTestProject:
+        type: string
+        default: ''
+        description: 'Android instrumentation project relative to the checkout. Empty disables emulator tests.'
+
+      androidTestFramework:
+        type: string
+        default: 'net11.0-android'
+        description: 'Android framework used only for the instrumentation app.'
+
+      iosTestProject:
+        type: string
+        default: ''
+        description: 'iOS launcher project relative to the checkout. Empty disables simulator tests.'
+
+      tvosTestProject:
+        type: string
+        default: ''
+        description: 'tvOS launcher project relative to the checkout.'
+
+      watchosTestScheme:
+        type: string
+        default: ''
+        description: 'Xcode scheme for watchOS tests at the checkout root.'
+
+      linuxPackages:
+        type: string
+        default: ''
+        description: 'Space-separated apt packages for the Linux build and tests.'
+
+      macosPackages:
+        type: string
+        default: ''
+        description: 'Space-separated Homebrew packages for the macOS build and tests.'
+
+      setupApp:
+        type: string
+        default: ''
+        description: 'File-based C# app relative to the checkout, run after package installation on each desktop build.'
+
+      windowsPackages:
+        type: string
+        default: ''
+        description: 'Space-separated Chocolatey packages for Windows builds and tests.'
+
       macosRunner:
         type: string
         default: 'macos-latest'
@@ -104,7 +149,7 @@ on:
       windowsAppRuntimeVersion:
         type: string
         # renovate: datasource=nuget depName=Microsoft.WindowsAppSDK
-        default: '2.5'
+        default: '2.7'
         description: 'Windows App SDK major.minor whose runtime to install when installWindowsAppRuntime is true'
 
       mergedCoverageArtifactName:
@@ -213,6 +258,8 @@ jobs:
       contents: read # check out the commits to compare
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
+      android: ${{ steps.changes.outputs.android }}
+      apple-simulators: ${{ steps.changes.outputs.apple-simulators }}
       # Job conditions cannot read secrets. Pass only whether the scans can run.
       snyk-enabled: >-
         ${{ secrets.SNYK_TOKEN != '' && secrets.SNYK_ORG_ID != '' && steps.changes.outputs.code != 'false' &&
@@ -234,7 +281,80 @@ jobs:
         with:
           checkout: 'false'
           detect-macos: 'true'
+          detect-android: ${{ inputs.performTests && inputs.androidTestProject != '' }}
+          detect-ios: ${{ inputs.performTests && inputs.iosTestProject != '' }}
+          detect-tvos: ${{ inputs.performTests && inputs.tvosTestProject != '' }}
+          detect-watchos: ${{ inputs.performTests && inputs.watchosTestScheme != '' }}
           detect-analysis-runner: ${{ inputs.analysisRunner == '' && !inputs.useUNO && !inputs.installWindowsAppRuntime }}
+
+  android-tests:
+    name: Android device tests
+    needs: changes
+    if: ${{ !cancelled() && inputs.performTests && needs.changes.outputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup .NET
+        uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+      - name: Install Android workload
+        run: dotnet workload install android --skip-manifest-update
+      - name: Install Android build dependencies
+        env:
+          TEST_PROJECT: ${{ inputs.androidTestProject }}
+          AndroidDeviceTarget: ${{ inputs.androidTestFramework }}
+        run: dotnet build "$TEST_PROJECT" -f "$AndroidDeviceTarget" -t:InstallAndroidDependencies -p:AcceptAndroidSdkLicenses=True -v q --nologo
+      - name: Run tests on an Android emulator
+        uses: $/.github/actions/android-emulator-test
+        env:
+          AndroidDeviceTarget: ${{ inputs.androidTestFramework }}
+        with:
+          project: ${{ inputs.androidTestProject }}
+          framework: ${{ inputs.androidTestFramework }}
+
+  apple-simulator-tests:
+    name: ${{ matrix.platform }} simulator tests
+    needs: changes
+    if: ${{ !cancelled() && inputs.performTests && needs.changes.outputs.apple-simulators != '' && needs.changes.outputs.apple-simulators != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.changes.outputs.apple-simulators) }}
+    runs-on: ${{ inputs.macosRunner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup .NET and Xcode
+        uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+          xcode-version: ${{ inputs.xcodeVersion }}
+      - name: Install simulator workload
+        if: matrix.platform != 'watchos'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: dotnet workload install "$PLATFORM"
+      - name: Run tests on the simulator
+        uses: $/.github/actions/apple-simulator-test
+        env:
+          AppleDeviceTarget: ${{ matrix.platform != 'watchos' && format('net11.0-{0}', matrix.platform) || '' }}
+        with:
+          project: ${{ matrix.platform == 'ios' && inputs.iosTestProject || matrix.platform == 'tvos' && inputs.tvosTestProject || inputs.watchosTestScheme }}
+          framework: ${{ matrix.platform == 'watchos' && 'watchos' || format('net11.0-{0}', matrix.platform) }}
 
   # Every enabled language runs on every event. A code scanning merge rule waits for each analysis the default branch
   # has, and a skipped language uploads nothing.
@@ -548,6 +668,13 @@ jobs:
           minver-auto-increment: ${{ inputs.minverAutoIncrement }}
           minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
 
+      - name: Set up build dependencies
+        if: inputs.windowsPackages != '' || inputs.setupApp != ''
+        uses: $/.github/actions/setup-build-dependencies
+        with:
+          windows-packages: ${{ inputs.windowsPackages }}
+          setup-app: ${{ inputs.setupApp }}
+
       - name: Build (dotnet)
         if: inputs.useUNO == false
         uses: $/.github/actions/dotnet-build
@@ -609,17 +736,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Each .NET Apple SDK asks for one Xcode version, and a runner image defaults to whichever Xcode it ships.
-      - name: Select Xcode
-        if: runner.os == 'macOS' && inputs.xcodeVersion != ''
-        env:
-          XCODE_VERSION: ${{ inputs.xcodeVersion }}
-        run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
-
       - name: Setup .NET Environment
         id: environment
         uses: $/.github/actions/dotnet-environment
         with:
+          xcode-version: ${{ inputs.xcodeVersion }}
           dotnet-versions: |
             10.0.x
             ${{ inputs.dotnetVersions }}
@@ -630,6 +751,14 @@ jobs:
           minver-minimum-major-minor: ${{ inputs.minverMinimumMajorMinor }}
           minver-auto-increment: ${{ inputs.minverAutoIncrement }}
           minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
+
+      - name: Set up build dependencies
+        if: inputs.linuxPackages != '' || inputs.macosPackages != '' || inputs.setupApp != ''
+        uses: $/.github/actions/setup-build-dependencies
+        with:
+          linux-packages: ${{ inputs.linuxPackages }}
+          macos-packages: ${{ inputs.macosPackages }}
+          setup-app: ${{ inputs.setupApp }}
 
       - name: Build
         uses: $/.github/actions/dotnet-build
@@ -697,6 +826,13 @@ jobs:
           minver-minimum-major-minor: ${{ inputs.minverMinimumMajorMinor }}
           minver-auto-increment: ${{ inputs.minverAutoIncrement }}
           minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
+
+      - name: Set up build dependencies
+        if: inputs.windowsPackages != '' || inputs.setupApp != ''
+        uses: $/.github/actions/setup-build-dependencies
+        with:
+          windows-packages: ${{ inputs.windowsPackages }}
+          setup-app: ${{ inputs.setupApp }}
 
       - name: Build (MSBuild)
         uses: $/.github/actions/dotnet-build-uno

@@ -1,0 +1,28 @@
+name: Build file-based apps
+description: Build every C# file-based app that matches the given globs, reporting each one that fails.
+
+inputs:
+  apps:
+    description: 'Newline-separated globs, relative to the repository root, choosing the .cs apps to build (e.g. ".github/actions/*/*.cs"). A line starting with "!" excludes matches.'
+    required: true
+  configuration:
+    description: 'Build configuration.'
+    required: false
+    default: 'Release'
+  sonarqube-temp-path:
+    description: 'The .sonarqube folder of a running SonarScanner analysis, so the builds are analysed. Empty when no analysis is running.'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Build file-based apps
+      shell: bash
+      env:
+        APPS: ${{ inputs.apps }}
+        CONFIGURATION: ${{ inputs.configuration }}
+        SONARQUBE_TEMP_PATH: ${{ inputs.sonarqube-temp-path }}
+      # Runs from the temp folder so this action's own app does not pick up the caller's Directory.Build.props.
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/dotnet-build-file-based-apps.cs" -- "$GITHUB_WORKSPACE" "$APPS" "$CONFIGURATION" "$SONARQUBE_TEMP_PATH"

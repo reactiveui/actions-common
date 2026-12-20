@@ -1,5 +1,6 @@
-#!/usr/bin/env dotnet run
+#!/usr/bin/env -S dotnet run --file
 #:package Refit
+#:include ../GitHubActions.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -8,6 +9,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using ActionsCommon;
 using Refit;
 using static System.Environment;
 
@@ -25,34 +27,45 @@ var assetName = architecture switch
     Architecture.Arm64 when OperatingSystem.IsLinux() => "snyk-linux-arm64",
     Architecture.X64 when OperatingSystem.IsMacOS() => "snyk-macos",
     Architecture.Arm64 when OperatingSystem.IsMacOS() => "snyk-macos-arm64",
-    _ => throw new PlatformNotSupportedException($"No Snyk executable is available for {RuntimeInformation.OSDescription} ({architecture})."),
+    _ => null,
 };
+
+if (assetName is null)
+{
+    GitHubActions.Error($"No Snyk executable is available for {RuntimeInformation.OSDescription} ({architecture}).");
+    return 1;
+}
 
 var runnerTemp = GetEnvironmentVariable("RUNNER_TEMP")
     ?? throw new InvalidOperationException("RUNNER_TEMP is not set.");
-
-var githubPath = GetEnvironmentVariable("GITHUB_PATH")
-    ?? throw new InvalidOperationException("GITHUB_PATH is not set.");
 
 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(InstallTimeoutMinutes));
 
 var cancellationToken = timeout.Token;
 
+GitHubActions.Step($"Resolving latest stable Snyk CLI release for {assetName}...");
+
 var downloads = RestService.ForGenerated<IDownloadApi>(
     DownloadBase,
     new RefitSettings { HttpMessageHandlerFactory = static () => new HttpRetryHandler(new()) { InnerHandler = new HttpClientHandler() } });
 
-await using var manifestStream = await downloads.StreamAsync(new($"{DownloadBase}/stable/release.json"), cancellationToken);
+await using var manifestStream = await downloads.StreamAsync(new($"{DownloadBase}/stable/release.json"), cancellationToken).ConfigureAwait(false);
 
-using var manifest = await JsonDocument.ParseAsync(manifestStream, cancellationToken: cancellationToken);
+using var manifest = await JsonDocument.ParseAsync(manifestStream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
 var release = manifest.RootElement;
 
-var version = release.GetProperty("version").GetString()
-    ?? throw new InvalidDataException("The Snyk release has no version.");
+if (release.GetProperty("version").GetString() is not { Length: > 0 } version)
+{
+    GitHubActions.Error("The Snyk release manifest has no version.");
+    return 1;
+}
 
-var checksum = release.GetProperty("assets").GetProperty(assetName).GetProperty("sha256").GetString()
-    ?? throw new InvalidDataException($"The Snyk release has no checksum for {assetName}.");
+if (release.GetProperty("assets").GetProperty(assetName).GetProperty("sha256").GetString() is not { Length: > 0 } checksum)
+{
+    GitHubActions.Error($"The Snyk release manifest has no checksum for {assetName}.");
+    return 1;
+}
 
 var expectedHash = Convert.FromHexString(checksum.Split(' ')[0]);
 
@@ -60,20 +73,23 @@ var installDirectory = Directory.CreateDirectory(Path.Combine(runnerTemp, $"snyk
 
 var executablePath = Path.Combine(installDirectory, OperatingSystem.IsWindows() ? "snyk.exe" : "snyk");
 
+GitHubActions.Info($"Downloading Snyk {version} ({assetName})...");
+
 // Use the manifest's version rather than the moving channel URL to download the matching binary.
 await using (var destination = File.Create(executablePath))
 {
-    await using var download = await downloads.StreamAsync(new($"{DownloadBase}/v{version}/{assetName}"), cancellationToken);
-    await download.CopyToAsync(destination, cancellationToken);
+    await using var download = await downloads.StreamAsync(new($"{DownloadBase}/v{version}/{assetName}"), cancellationToken).ConfigureAwait(false);
+    await download.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
 }
 
 await using var executable = File.OpenRead(executablePath);
 
-var actualHash = await SHA256.HashDataAsync(executable, cancellationToken);
+var actualHash = await SHA256.HashDataAsync(executable, cancellationToken).ConfigureAwait(false);
 
 if (!CryptographicOperations.FixedTimeEquals(expectedHash, actualHash))
 {
-    throw new InvalidDataException($"The SHA-256 checksum did not match for Snyk {version}.");
+    GitHubActions.Error($"The SHA-256 checksum did not match for Snyk {version} ({assetName}).");
+    return 1;
 }
 
 if (!OperatingSystem.IsWindows())
@@ -81,9 +97,11 @@ if (!OperatingSystem.IsWindows())
     File.SetUnixFileMode(executablePath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 }
 
-await File.AppendAllLinesAsync(githubPath, [installDirectory], cancellationToken);
+await GitHubActions.AddPathAsync(installDirectory, cancellationToken).ConfigureAwait(false);
 
-Console.WriteLine($"Installed Snyk {version} ({assetName}).");
+GitHubActions.Success($"Installed Snyk {version} ({assetName}).");
+
+return 0;
 
 /// <summary>Installs the checksum-verified Snyk CLI and adds it to the job's PATH.</summary>
 internal static partial class Program

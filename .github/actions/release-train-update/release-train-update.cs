@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -11,11 +13,12 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ActionsCommon;
 using static System.Environment;
 
 if (args is not [var entryJson, var settingsJson, var resultsDir, var workDir])
 {
-    Console.WriteLine("::error::Expected the repository entry, settings, results folder and work folder arguments.");
+    GitHubActions.Error("Expected the repository entry, settings, results folder and work folder arguments.");
     return Program.UsageError;
 }
 
@@ -40,6 +43,12 @@ internal static partial class Program
 
     /// <summary>The exit code for a failed step.</summary>
     private const int Failure = 1;
+
+    /// <summary>The output that prevents downstream releases.</summary>
+    private const string Blocked = "blocked";
+
+    /// <summary>The lowercase negative value expected by the workflow.</summary>
+    private const string FalseValue = "false";
 
     /// <summary>The result status of a repository that released in this run.</summary>
     private const string Released = "released";
@@ -71,15 +80,14 @@ internal static partial class Program
     {
         var entry = JsonSerializer.Deserialize(entryJson, TrainJson.Default.TrainEntry)!;
         var settings = JsonSerializer.Deserialize(settingsJson, TrainJson.Default.TrainSettings)!;
-        var outputs = GetEnvironmentVariable("GITHUB_OUTPUT")!;
         AppToken.Repository = entry.Repository;
         AppToken.Clock = clock;
         _ = Directory.CreateDirectory(workDir);
         var results = ReadResults(resultsDir);
         if (BlockedReason(entry, results) is { Length: > 0 } reason)
         {
-            Console.WriteLine($"::warning::{reason}");
-            await File.AppendAllTextAsync(outputs, $"blocked=true\nreason={reason}\n", cancellationToken)
+            GitHubActions.Warning(reason);
+            await GitHubActions.SetOutputsAsync([(Blocked, "true"), ("reason", reason)], cancellationToken)
                 .ConfigureAwait(false);
             return 0;
         }
@@ -96,7 +104,7 @@ internal static partial class Program
         rewriter.Rewrite(files);
         foreach (var note in rewriter.Notes)
         {
-            Console.WriteLine($"::notice::{entry.Name}: {note}");
+            GitHubActions.Notice($"{entry.Name}: {note}");
         }
 
         var log = JsonSerializer.SerializeToUtf8Bytes(
@@ -104,16 +112,16 @@ internal static partial class Program
             TrainJson.Default.UpdateLog);
         await File.WriteAllBytesAsync(Path.Combine(workDir, "updates.json"), log, cancellationToken)
             .ConfigureAwait(false);
-        Console.WriteLine($"{rewriter.Updates.Count} version(s) to update in {entry.Repository}.");
+        GitHubActions.Info($"{rewriter.Updates.Count} version(s) to update in {entry.Repository}.");
         if (rewriter.Updates is [] && openPullRequest is null)
         {
-            await File.AppendAllTextAsync(outputs, "blocked=false\nchanged=false\n", cancellationToken)
+            await GitHubActions.SetOutputsAsync([(Blocked, FalseValue), ("changed", FalseValue)], cancellationToken)
                 .ConfigureAwait(false);
             return 0;
         }
 
         return await PublishAsync(
-            new(entry, settings, workDir, outputs, clock),
+            new(entry, settings, workDir, clock),
             rewriter.Updates,
             openPullRequest,
             cancellationToken).ConfigureAwait(false);
@@ -212,7 +220,7 @@ internal static partial class Program
         if (await GhAsync(cancellationToken, "auth", "setup-git").ConfigureAwait(
             false) is { ExitStatus.ExitCode: not 0 } setup)
         {
-            Console.WriteLine($"::error::Could not set up git credentials: {setup.StandardError.Trim()}");
+            GitHubActions.Error($"Could not set up git credentials: {setup.StandardError.Trim()}");
             return (Failure, null, []);
         }
 
@@ -232,8 +240,7 @@ internal static partial class Program
             "number,url").ConfigureAwait(false);
         if (pullRequests is not { ExitStatus.ExitCode: 0 })
         {
-            Console.WriteLine(
-                $"::error::Could not list pull requests in {entry.Repository}: {pullRequests.StandardError.Trim()}");
+            GitHubActions.Error($"Could not list pull requests in {entry.Repository}: {pullRequests.StandardError.Trim()}");
             return (Failure, null, []);
         }
 
@@ -249,7 +256,7 @@ internal static partial class Program
             ["clone", "--depth", "1", "--branch", cloneBranch, $"https://github.com/{entry.Repository}.git", clone],
             cancellationToken: cancellationToken).ConfigureAwait(false) is { ExitCode: not 0 } cloned)
         {
-            Console.WriteLine($"::error::Could not clone {entry.Repository} at {cloneBranch}.");
+            GitHubActions.Error($"Could not clone {entry.Repository} at {cloneBranch}.");
             return (cloned.ExitCode, open, []);
         }
 
@@ -260,7 +267,7 @@ internal static partial class Program
             cancellationToken: cancellationToken).ConfigureAwait(
     false) is not { ExitStatus.ExitCode: 0, StandardOutput: var listed })
         {
-            Console.WriteLine("::error::Could not list the project files.");
+            GitHubActions.Error("Could not list the project files.");
             return (Failure, open, []);
         }
 
@@ -279,7 +286,7 @@ internal static partial class Program
         PullRequestItem? openPullRequest,
         CancellationToken cancellationToken)
     {
-        var (entry, settings, workDir, outputs, clock) = run;
+        var (entry, settings, workDir, clock) = run;
         var runUrl = $"{GetEnvironmentVariable("GITHUB_SERVER_URL")}/{GetEnvironmentVariable(
             "GITHUB_REPOSITORY")}/actions/runs/{GetEnvironmentVariable("GITHUB_RUN_ID")}";
         if (updates is not [] && await CommitAndPushAsync(
@@ -309,7 +316,7 @@ internal static partial class Program
             if (await GhAsync(cancellationToken, create).ConfigureAwait(
                 false) is not { ExitStatus.ExitCode: 0, StandardOutput: var created })
             {
-                Console.WriteLine($"::error::Could not open a pull request in {entry.Repository}.");
+                GitHubActions.Error($"Could not open a pull request in {entry.Repository}.");
                 return Failure;
             }
 
@@ -325,11 +332,10 @@ internal static partial class Program
             }
         }
 
-        await File.AppendAllTextAsync(
-            outputs,
-            $"blocked=false\nchanged=true\npull-request={pullRequest}\n",
+        await GitHubActions.SetOutputsAsync(
+            [(Blocked, FalseValue), ("changed", "true"), ("pull-request", pullRequest)],
             cancellationToken).ConfigureAwait(false);
-        Console.WriteLine($"Waiting for the checks on {pullRequest}");
+        GitHubActions.Step($"Waiting for the checks on {pullRequest}");
         return await MergeWhenGreenAsync(entry, settings.ChecksMinutes, pullRequest, clock, cancellationToken)
             .ConfigureAwait(false);
     }
@@ -366,7 +372,7 @@ internal static partial class Program
         if (await Process.RunAsync("git", commit, cancellationToken: cancellationToken)
             .ConfigureAwait(false) is { ExitCode: not 0 } committed)
         {
-            Console.WriteLine("::error::Could not commit the version updates.");
+            GitHubActions.Error("Could not commit the version updates.");
             return committed.ExitCode;
         }
 
@@ -377,7 +383,7 @@ internal static partial class Program
         if (await Process.RunAsync("git", push, cancellationToken: cancellationToken)
             .ConfigureAwait(false) is { ExitCode: not 0 } pushed)
         {
-            Console.WriteLine($"::error::Could not push {updateBranch} to {repository}.");
+            GitHubActions.Error($"Could not push {updateBranch} to {repository}.");
             return pushed.ExitCode;
         }
 
@@ -442,7 +448,7 @@ internal static partial class Program
                 var (failed, pending) = Tally(checks);
                 if (failed is not [])
                 {
-                    Console.WriteLine($"::error::Checks failed on {pullRequest}: {string.Join(
+                    GitHubActions.Error($"Checks failed on {pullRequest}: {string.Join(
                         ", ",
                         failed)}. Fix the pull request, merge it, then resume the train from {entry.Name}.");
                     return Failure;
@@ -458,11 +464,11 @@ internal static partial class Program
                 if (await GhAsync(cancellationToken, merge).ConfigureAwait(
                     false) is { ExitStatus.ExitCode: not 0 } merged)
                 {
-                    Console.WriteLine($"Merge not possible yet: {merged.StandardError.Trim()}");
+                    GitHubActions.Info($"Merge not possible yet: {merged.StandardError.Trim()}");
                     continue;
                 }
 
-                Console.WriteLine($"Merged {pullRequest}");
+                GitHubActions.Success($"Merged {pullRequest}");
                 return 0;
             }
         }
@@ -471,7 +477,7 @@ internal static partial class Program
             // The checks ran out of time; the error below reports it.
         }
 
-        Console.WriteLine($"::error::{pullRequest} did not pass its checks within {checksMinutes} minutes.");
+        GitHubActions.Error($"{pullRequest} did not pass its checks within {checksMinutes} minutes.");
         return Failure;
     }
 
@@ -558,7 +564,7 @@ internal static partial class Program
             || NewestPerFamily(JsonSerializer.Deserialize(releasesJson, TrainJson.Default.ListGitHubRelease)!)
                 is not [_, ..] newest)
         {
-            Console.WriteLine($"{source.Repository} has no stable release. Its packages stay as they are.");
+            GitHubActions.Info($"{source.Repository} has no stable release. Its packages stay as they are.");
             return;
         }
 

@@ -1,13 +1,15 @@
+#!/usr/bin/env -S dotnet run --file
+#:property AssemblyName=minver-action
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 // Process start looks in the app's own folder before PATH, so an app named minver would run itself instead of the tool.
-#:property AssemblyName=minver-action
-
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Text;
+using ActionsCommon;
 using static System.Environment;
 
 return Program.Run(args);
@@ -25,7 +27,7 @@ internal static partial class Program
     {
         if (args is not [var tagPrefix, var minimumMajorMinor, var defaultPreRelease, var autoIncrement, var verbosity, var versionOverride])
         {
-            Console.WriteLine("::error::Expected the tag prefix, minimum major.minor, pre-release identifiers, auto-increment, verbosity and version override arguments.");
+            GitHubActions.Error("Expected the tag prefix, minimum major.minor, pre-release identifiers, auto-increment, verbosity and version override arguments.");
             return UsageError;
         }
 
@@ -35,7 +37,7 @@ internal static partial class Program
         if (versionOverride is not "")
         {
             semVer2 = versionOverride;
-            Console.WriteLine($"::notice::Version override supplied; skipping MinVer git walk. Using: {semVer2}");
+            GitHubActions.Notice($"Version override supplied; skipping MinVer git walk. Using: {semVer2}");
         }
         else
         {
@@ -51,12 +53,12 @@ internal static partial class Program
             Console.Error.Write(minver.StandardError);
             if (minver is not { ExitStatus.ExitCode: 0, StandardOutput: var output })
             {
-                Console.WriteLine($"::error::MinVer failed with exit code {minver.ExitStatus.ExitCode}.");
+                GitHubActions.Error($"MinVer failed with exit code {minver.ExitStatus.ExitCode}.");
                 return minver.ExitStatus.ExitCode;
             }
 
             semVer2 = output.Trim();
-            Console.WriteLine($"MinVer produced: {semVer2}");
+            GitHubActions.Success($"MinVer produced: {semVer2}");
         }
 
         Export(workspace, semVer2, tagPrefix);
@@ -93,18 +95,17 @@ internal static partial class Program
             ("VersionHeight", height),
         ];
 
-        var environment = new StringBuilder();
-        var outputs = new StringBuilder();
+        List<(string Name, string Value)> environment = [with(values.Length + 1)];
         foreach (var (name, value) in values)
         {
-            _ = environment.Append("MINVER_").Append(name).Append('=').Append(value).Append('\n');
-            _ = outputs.Append(name).Append('=').Append(value).Append('\n');
+            environment.Add(($"MINVER_{name}", value));
+            GitHubActions.Detail(name, value);
         }
 
         // MinVer's MSBuild task stamps MINVERVERSIONOVERRIDE verbatim instead of walking git per project.
-        _ = environment.Append("MINVERVERSIONOVERRIDE=").Append(semVer2).Append('\n');
-        File.AppendAllText(GetEnvironmentVariable("GITHUB_ENV")!, environment.ToString());
-        File.AppendAllText(GetEnvironmentVariable("GITHUB_OUTPUT")!, outputs.ToString());
+        environment.Add(("MINVERVERSIONOVERRIDE", semVer2));
+        GitHubActions.ExportVariables([.. environment]);
+        GitHubActions.SetOutputs(values);
     }
 
     /// <summary>Finds the length of the text before the first of two separators.</summary>

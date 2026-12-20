@@ -1,9 +1,13 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
+using System.Text.Unicode;
 using System.Xml.Linq;
+using ActionsCommon;
 using static System.Environment;
 
 return Program.Run(args);
@@ -25,6 +29,25 @@ internal static partial class Program
 
     /// <summary>Test run output, such as TUnit's HTML report, which lands under the scanned folder before the analysis ends.</summary>
     private const string TestOutputExclusion = "**/TestResults/**";
+
+    /// <summary>JSON files for tests that belong to no test project: those in test folders, and the test runner's shared settings.</summary>
+    /// <remarks>
+    /// Sonar runs no JSON rules on these files, and warns that sonar.tests should name them. The scanner for .NET discards
+    /// sonar.tests, so leaving the files out is the only way to say so.
+    /// </remarks>
+    private const string TestJsonExclusion = "**/test/**/*.json,**/tests/**/*.json,**/Test/**/*.json,**/Tests/**/*.json,**/testconfig.json";
+
+    /// <summary>The scanner variable that holds options for its Java process.</summary>
+    private const string JavaOptionsVariable = "SONAR_SCANNER_JAVA_OPTS";
+
+    /// <summary>Allows the Java calls Sonar's own plugins make, which JDK 24 and later warn about. JDK 23 and later accept it.</summary>
+    private const string AllowUnsafeMemory = "--sun-misc-unsafe-memory-access=allow";
+
+    /// <summary>The folder the build writes its analysis into, under the folder begin ran in.</summary>
+    private static readonly string AnalysisOutput = Path.Combine(".sonarqube", "out");
+
+    /// <summary>The folder the build writes each project's settings into, its list of files among them.</summary>
+    private static readonly string AnalysisSettings = Path.Combine(".sonarqube", "conf");
 
     /// <summary>The XML namespace of the scanner's ProjectInfo.xml files.</summary>
     private static readonly XNamespace ProjectInfoNamespace = "http://www.sonarsource.com/msbuild/integration/2015/1";
@@ -60,12 +83,19 @@ internal static partial class Program
                 var extraBeginArgs, var exclusions, var coverageExclusions, var cpdExclusions, var testExclusions, var ignoreRules,
             ])
         {
-            Console.WriteLine("::error::Expected validate, begin and the twelve SonarScanner begin arguments, or end and the working directory.");
+            GitHubActions.Error("Expected validate, begin and the twelve SonarScanner begin arguments, or end and the working directory.");
             return UsageError;
         }
 
-        return WorkspaceFolder(workingDirectory) is not { } folder ? UsageError : Scan(
-            folder,
+        if (!TryEnterWorkspaceFolder(workingDirectory))
+        {
+            return UsageError;
+        }
+
+        ImportTargetsIntoBuilds();
+        return GitHubActions.RunGroup(
+            $"SonarScanner begin ({projectKey})",
+            ScannerPath(),
             MergeProperties([
                 "begin",
                 $"/k:{projectKey}",
@@ -73,8 +103,6 @@ internal static partial class Program
                 $"/d:sonar.host.url={hostUrl}",
                 $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}",
                 "/d:sonar.scanner.skipJreProvisioning=true",
-
-                // The end step fails when the quality gate fails, so ci-result alone covers SonarCloud and a ruleset needs no separate SonarCloud status.
                 "/d:sonar.qualitygate.wait=true",
 
                 // Analyzers a project wants already run in its own build and fail it there; Sonar re-reporting them only adds noise.
@@ -82,7 +110,7 @@ internal static partial class Program
                 "/d:sonar.vbnet.roslyn.ignoreIssues=true",
                 $"/d:sonar.cs.cobertura.reportsPaths={coverageGlob}",
                 .. IgnoreRuleSwitches(ignoreRules),
-                $"/d:sonar.exclusions={(exclusions is "" ? TestOutputExclusion : $"{exclusions},{TestOutputExclusion}")}",
+                $"/d:sonar.exclusions={(exclusions is "" ? string.Empty : $"{exclusions},")}{TestOutputExclusion},{TestJsonExclusion}",
                 .. Switch("/d:sonar.coverage.exclusions=", coverageExclusions),
                 .. Switch("/d:sonar.cpd.exclusions=", cpdExclusions),
                 .. Switch("/d:sonar.test.exclusions=", testExclusions),
@@ -91,21 +119,28 @@ internal static partial class Program
             ]));
     }
 
+    /// <summary>Finds the scanner installed for this job.</summary>
+    /// <returns>The full path of the scanner executable.</returns>
+    private static string ScannerPath() =>
+        Path.Combine(GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(), "dotnet-tools", OperatingSystem.IsWindows() ? "dotnet-sonarscanner.exe" : "dotnet-sonarscanner");
+
     /// <summary>Finishes the analysis and uploads it to SonarCloud.</summary>
     /// <param name="workingDirectory">The folder begin ran in, relative to GITHUB_WORKSPACE.</param>
     /// <returns>The scanner's exit code.</returns>
     private static int End(string workingDirectory)
     {
-        if (WorkspaceFolder(workingDirectory) is not { } folder)
+        if (!TryEnterWorkspaceFolder(workingDirectory))
         {
             return UsageError;
         }
 
-        RewriteCoberturaPaths(folder);
-        var standIns = CreateFileBasedAppProjectStandIns(folder);
+        RewriteCoberturaPaths();
+        RemoveUnreadableFiles();
+        SetEnvironmentVariable(JavaOptionsVariable, $"{GetEnvironmentVariable(JavaOptionsVariable)} {AllowUnsafeMemory}".TrimStart());
+        var standIns = CreateFileBasedAppProjectStandIns();
         try
         {
-            return Scan(folder, ["end", $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}"]);
+            return GitHubActions.RunGroup("SonarScanner end", ScannerPath(), ["end", $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}"]);
         }
         finally
         {
@@ -116,49 +151,19 @@ internal static partial class Program
         }
     }
 
-    /// <summary>Runs the scanner in the configured workspace folder.</summary>
-    /// <param name="folder">The scanner working directory.</param>
-    /// <param name="arguments">The scanner arguments.</param>
-    /// <returns>The scanner's exit code.</returns>
-    private static int Scan(string folder, string[] arguments)
-    {
-        var start = new ProcessStartInfo(ScannerPath()) { WorkingDirectory = folder, UseShellExecute = false };
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        return Process.Run(start).ExitCode;
-    }
-
-    /// <summary>Finds the SonarScanner for .NET that the action installs in its own tool folder.</summary>
-    /// <returns>The full path of the scanner executable.</returns>
-    private static string ScannerPath() =>
-        Path.Combine(GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(), "dotnet-tools", OperatingSystem.IsWindows() ? "dotnet-sonarscanner.exe" : "dotnet-sonarscanner");
-
     /// <summary>Creates an empty file at the project path of each file-based app the build recorded.</summary>
-    /// <param name="folder">The scanner working directory.</param>
     /// <returns>The files created, for removal after the scan.</returns>
     /// <remarks>
     /// The scanner drops any project whose project file is not on disk. A file-based app (dotnet run app.cs) builds an
     /// in-memory project named app.cs.csproj that never exists, so its C# would never be analyzed. The scanner only checks
     /// that the file exists; the sources and results come from the build's own analysis output.
     /// </remarks>
-    private static List<string> CreateFileBasedAppProjectStandIns(string folder)
+    private static List<string> CreateFileBasedAppProjectStandIns()
     {
         var created = new List<string>();
-        var outputDirectory = Path.Combine(folder, ".sonarqube", "out");
-        if (!Directory.Exists(outputDirectory))
+        foreach (var projectPath in AnalyzedProjects())
         {
-            return created;
-        }
-
-        foreach (var projectInfo in Directory.EnumerateFiles(outputDirectory, "ProjectInfo.xml", SearchOption.AllDirectories))
-        {
-            var recordedPath = XDocument.Load(projectInfo).Root?.Element(ProjectInfoNamespace + "FullPath")?.Value;
-            var projectPath = recordedPath is null ? null : Path.GetFullPath(recordedPath, folder);
-            if (projectPath is null
-                || !projectPath.EndsWith($".cs{FileBasedAppProjectSuffix}", StringComparison.OrdinalIgnoreCase)
+            if (!projectPath.EndsWith($".cs{FileBasedAppProjectSuffix}", StringComparison.OrdinalIgnoreCase)
                 || File.Exists(projectPath)
                 || !File.Exists(projectPath[..^FileBasedAppProjectSuffix.Length]))
             {
@@ -167,10 +172,113 @@ internal static partial class Program
 
             File.WriteAllBytes(projectPath, []);
             created.Add(projectPath);
-            Console.WriteLine($"File-based app {projectPath[..^FileBasedAppProjectSuffix.Length]}: created an empty {Path.GetFileName(projectPath)} so the scanner analyzes it.");
+            GitHubActions.Info($"File-based app {projectPath[..^FileBasedAppProjectSuffix.Length]}: created an empty {Path.GetFileName(projectPath)} so the scanner analyzes it.");
         }
 
         return created;
+    }
+
+    /// <summary>Imports sonarcloud.targets into every later build of the job, through the hook MSBuild has for it.</summary>
+    private static void ImportTargetsIntoBuilds()
+    {
+        if (GetEnvironmentVariable("GITHUB_ACTION_PATH") is not { Length: > 0 } actionFolder)
+        {
+            return;
+        }
+
+        GitHubActions.ExportVariable("CustomAfterMicrosoftCommonTargets", Path.Combine(actionFolder, "sonarcloud.targets"));
+    }
+
+    /// <summary>Takes the files Sonar cannot analyze out of each project's list, as it warns about every one of them.</summary>
+    /// <remarks>
+    /// The build lists every item of a project: fonts and pictures it embeds, a README and icon it packs from the repository root, and
+    /// files it generates later. Those are not text, outside the analyzed folder, or missing.
+    /// </remarks>
+    private static void RemoveUnreadableFiles()
+    {
+        if (!Directory.Exists(AnalysisSettings))
+        {
+            return;
+        }
+
+        var analyzedFolder = FindAnalyzedFolder();
+        foreach (var list in Directory.EnumerateFiles(AnalysisSettings, "FilesToAnalyze.txt", SearchOption.AllDirectories))
+        {
+            var files = File.ReadAllLines(list);
+            var kept = Array.FindAll(files, file => File.Exists(file) && (analyzedFolder is null || IsInside(analyzedFolder, file)) && IsText(file));
+            if (kept.Length == files.Length)
+            {
+                continue;
+            }
+
+            File.WriteAllLines(list, kept);
+            GitHubActions.Info($"{list}: left out {files.Length - kept.Length} file(s) that are missing, outside the analyzed folder or not text.");
+        }
+    }
+
+    /// <summary>Finds the folder the scanner analyzes.</summary>
+    /// <returns>The folder, or null when a project outside the current one makes the scanner pick a common parent.</returns>
+    private static string? FindAnalyzedFolder()
+    {
+        var configuration = Path.Combine(".sonarqube", "conf", "SonarQubeAnalysisConfig.xml");
+        if (File.Exists(configuration))
+        {
+            foreach (var property in XDocument.Load(configuration).Descendants())
+            {
+                if ((string?)property.Attribute("Name") == "sonar.projectBaseDir")
+                {
+                    return Path.GetFullPath(property.Value);
+                }
+            }
+        }
+
+        var current = Directory.GetCurrentDirectory();
+        return AnalyzedProjects().TrueForAll(project => IsInside(current, project)) ? current : null;
+    }
+
+    /// <summary>Lists the projects the build recorded.</summary>
+    /// <returns>The full path of each project file.</returns>
+    private static List<string> AnalyzedProjects()
+    {
+        var projects = new List<string>();
+        if (!Directory.Exists(AnalysisOutput))
+        {
+            return projects;
+        }
+
+        foreach (var projectInfo in Directory.EnumerateFiles(AnalysisOutput, "ProjectInfo.xml", SearchOption.AllDirectories))
+        {
+            if (XDocument.Load(projectInfo).Root?.Element(ProjectInfoNamespace + "FullPath")?.Value is { } projectPath)
+            {
+                projects.Add(projectPath);
+            }
+        }
+
+        return projects;
+    }
+
+    /// <summary>Gets whether Sonar can read a file as text: UTF-8, or UTF-16 with a byte order mark. Source code always counts.</summary>
+    /// <param name="file">The file.</param>
+    /// <returns>Whether it is text.</returns>
+    private static bool IsText(string file)
+    {
+        if (Path.GetExtension(file) is ".cs" or ".vb")
+        {
+            return true;
+        }
+
+        var content = File.ReadAllBytes(file);
+        return content is [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..] || Utf8.IsValid(content);
+    }
+
+    /// <summary>Gets whether a path is a folder or something in it.</summary>
+    /// <param name="folder">The full path of the folder.</param>
+    /// <param name="path">The path.</param>
+    /// <returns>Whether it is inside.</returns>
+    private static bool IsInside(string folder, string path)
+    {
+        var inside = Path.GetRelativePath(folder, path);
+        return inside != ".." && !inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) && !Path.IsPathRooted(inside);
     }
 
     /// <summary>Applies extra property values over defaults without repeating scanner switches.</summary>
@@ -230,10 +338,11 @@ internal static partial class Program
     {
         if (GetEnvironmentVariable(TokenVariable) is { Length: > 0 })
         {
+            GitHubActions.Success("SONAR_TOKEN is configured.");
             return 0;
         }
 
-        Console.WriteLine("::error::SONAR_TOKEN is not set in the job/step env. Map the SONAR_TOKEN secret into env on the calling job/step (see this action's description).");
+        GitHubActions.Error("SONAR_TOKEN is not set in the job/step env. Map the SONAR_TOKEN secret into env on the calling job/step (see this action's description).");
         return MissingToken;
     }
 
@@ -243,30 +352,29 @@ internal static partial class Program
     /// <returns>The switch, or nothing.</returns>
     private static string[] Switch(string name, string value) => value is "" ? [] : [name + value];
 
-    /// <summary>Resolves a folder inside the workspace.</summary>
+    /// <summary>Makes a folder inside the workspace the current directory.</summary>
     /// <param name="relative">The folder, relative to GITHUB_WORKSPACE.</param>
-    /// <returns>The full folder path, or null if it is outside the workspace.</returns>
-    private static string? WorkspaceFolder(string relative)
+    /// <returns>Whether the folder is inside the workspace.</returns>
+    private static bool TryEnterWorkspaceFolder(string relative)
     {
         var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         var folder = Path.GetFullPath(relative, workspace);
-        var inside = Path.GetRelativePath(workspace, folder);
-        if (inside == ".." || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) || Path.IsPathRooted(inside))
+        if (!IsInside(workspace, folder))
         {
-            Console.WriteLine($"::error::The folder '{relative}' is outside the workspace.");
-            return null;
+            GitHubActions.Error($"The folder '{relative}' is outside the workspace.");
+            return false;
         }
 
-        return folder;
+        Directory.SetCurrentDirectory(folder);
+        return true;
     }
 
-    /// <summary>Rewrites cross-runner file paths in Cobertura reports to local workspace paths.</summary>
-    /// <param name="folder">The scanner working directory.</param>
-    private static void RewriteCoberturaPaths(string folder)
+    /// <summary>Rewrites cross-runner file paths in Cobertura reports under the current folder to local workspace paths.</summary>
+    private static void RewriteCoberturaPaths()
     {
         var workspace = Path.GetFullPath(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         Dictionary<string, string?> resolved = [with(StringComparer.Ordinal)];
-        foreach (var report in Directory.EnumerateFiles(folder, "*.cobertura.xml", RecursiveReports))
+        foreach (var report in Directory.EnumerateFiles(".", "*.cobertura.xml", RecursiveReports))
         {
             RewriteCoberturaReport(report, workspace, resolved);
         }
@@ -357,12 +465,6 @@ internal static partial class Program
     private static string? TryExistingWorkspaceFile(string candidate, string workspace)
     {
         var full = Path.GetFullPath(candidate);
-        var inside = Path.GetRelativePath(workspace, full);
-        return inside == ".."
-            || inside.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-            || Path.IsPathRooted(inside)
-            || !File.Exists(full)
-            ? null
-            : full;
+        return IsInside(workspace, full) && File.Exists(full) ? full : null;
     }
 }

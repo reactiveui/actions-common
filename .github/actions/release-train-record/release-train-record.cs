@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -8,13 +10,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using static System.Environment;
+using ActionsCommon;
 
 if (args is not [var name, var repository, var blocked, var reason, var updateOutcome, var releaseOutcome,
     var nugetOutcome, var pullRequest, var runUrl, var reused, var workDir, var resultDir])
 {
-    Console.WriteLine(
-        "::error::Expected name, repository, blocked, reason, outcomes, PR, run URL, reused, work and result folders.");
+    GitHubActions.Error("Expected name, repository, blocked, reason, outcomes, PR, run URL, reused, work and result folders.");
     return Program.UsageError;
 }
 
@@ -99,7 +100,7 @@ internal static partial class Program
             _ = summary.AppendLine(CultureInfo.InvariantCulture, $"Release: {releaseUrl}").AppendLine();
         }
 
-        await File.AppendAllTextAsync(GetEnvironmentVariable("GITHUB_STEP_SUMMARY")!, summary.ToString())
+        await GitHubActions.AppendSummaryAsync(summary.ToString(), CancellationToken.None)
             .ConfigureAwait(false);
         return 0;
     }

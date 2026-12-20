@@ -43,6 +43,11 @@ on:
         default: true
         description: 'Run CodeQL C# analysis with manual build'
 
+      csharpFileBasedApps:
+        type: string
+        default: ''
+        description: 'Newline-separated globs of C# file-based apps to build for the C# analysis in place of the solution (e.g. ".github/actions/*/*.cs"). A line starting with "!" excludes matches. Empty builds the solution.'
+
       csharpRunsOn:
         type: string
         default: 'windows-latest'
@@ -91,7 +96,16 @@ jobs:
         build-mode: manual
         queries: security-extended
 
+    # CodeQL's buildless C# mode skips hidden folders such as .github, so file-based apps are built and traced instead.
+    - name: Build file-based apps
+      if: inputs.csharpFileBasedApps != ''
+      uses: $/.github/actions/dotnet-build-file-based-apps
+      with:
+        apps: ${{ inputs.csharpFileBasedApps }}
+        configuration: ${{ inputs.configuration }}
+
     - name: Build
+      if: inputs.csharpFileBasedApps == ''
       uses: $/.github/actions/dotnet-build
       with:
         configuration: ${{ inputs.configuration }}

@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Actions.Common.GitHub;
+using ActionsCommon;
 using static System.Environment;
 
 /// <summary>Starts a repository's release workflow, waits for it, and records the release it made.</summary>
@@ -58,7 +59,7 @@ internal static partial class Program
             using var installation = await api.InstallationAsync(Repository, cancellationToken).ConfigureAwait(false);
             _ = await installation.EnsureSuccessStatusCodeAsync().ConfigureAwait(false);
             var token = await api.AccessTokenAsync(installation.Content!.Id, cancellationToken).ConfigureAwait(false);
-            Console.WriteLine($"::add-mask::{token!.Token}");
+            GitHubActions.AddMask(token!.Token);
             SetEnvironmentVariable("GH_TOKEN", token.Token);
             _expires = token.ExpiresAt;
         }

@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -10,11 +12,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using static System.Environment;
+using ActionsCommon;
 
 if (args is not [var entryJson, var timeoutMinutes, var workDir])
 {
-    Console.WriteLine("::error::Expected the repository entry, timeout and work folder arguments.");
+    GitHubActions.Error("Expected the repository entry, timeout and work folder arguments.");
     return Program.UsageError;
 }
 
@@ -64,7 +66,6 @@ internal static partial class Program
         CancellationToken cancellationToken)
     {
         var entry = JsonSerializer.Deserialize(entryJson, ReleaseJson.Default.ReleaseEntry)!;
-        var outputs = GetEnvironmentVariable("GITHUB_OUTPUT")!;
         AppToken.Repository = entry.Repository;
         AppToken.Clock = clock;
         using var timeout = new CancellationTokenSource(
@@ -82,7 +83,7 @@ internal static partial class Program
             "--jq",
             ".sha").ConfigureAwait(false) is not { ExitStatus.ExitCode: 0, StandardOutput: var headOutput })
         {
-            Console.WriteLine($"::error::Could not read the head of {entry.Branch} in {entry.Repository}.");
+            GitHubActions.Error($"Could not read the head of {entry.Branch} in {entry.Repository}.");
             return Failure;
         }
 
@@ -90,8 +91,8 @@ internal static partial class Program
         var existing = await ReleasesAsync(entry.Repository, cancellationToken).ConfigureAwait(false);
         if (existing is [var newest, ..] && string.Equals(newest.TargetCommitish, branchHead, StringComparison.Ordinal))
         {
-            Console.WriteLine($"{entry.Repository} already released {newest.TagName} at {branchHead}. Reusing it.");
-            await File.AppendAllTextAsync(outputs, "reused=true\n", cancellationToken).ConfigureAwait(false);
+            GitHubActions.Info($"{entry.Repository} already released {newest.TagName} at {branchHead}. Reusing it.");
+            await GitHubActions.SetOutputsAsync([("reused", "true")], cancellationToken).ConfigureAwait(false);
             return await WriteReleaseAsync(ReleasesAt(existing, branchHead), entry.Repository, null, workDir)
                 .ConfigureAwait(false);
         }
@@ -102,17 +103,17 @@ internal static partial class Program
         }
 
         var runUrl = $"https://github.com/{entry.Repository}/actions/runs/{runId}";
-        await File.AppendAllTextAsync(outputs, $"run-url={runUrl}\n", cancellationToken).ConfigureAwait(false);
-        Console.WriteLine($"Waiting for {runUrl}");
+        await GitHubActions.SetOutputsAsync([("run-url", runUrl)], cancellationToken).ConfigureAwait(false);
+        GitHubActions.Step($"Waiting for {runUrl}");
         if (await CompletedRunAsync(entry.Repository, runId, clock, timeout.Token).ConfigureAwait(false) is not { } run)
         {
-            Console.WriteLine($"::error::{runUrl} did not finish within {timeoutMinutes} minutes.");
+            GitHubActions.Error($"{runUrl} did not finish within {timeoutMinutes} minutes.");
             return Failure;
         }
 
         if (run.Conclusion is not "success")
         {
-            Console.WriteLine($"::error::The release run ended with {run.Conclusion}: {runUrl}");
+            GitHubActions.Error($"The release run ended with {run.Conclusion}: {runUrl}");
             return Failure;
         }
 
@@ -139,8 +140,7 @@ internal static partial class Program
         var releases = await ReleasesAsync(repository, cancellationToken).ConfigureAwait(false);
         if (FindReleases(releases, run.HeadSha, dispatched) is not [_, ..] made)
         {
-            Console.WriteLine(
-                $"::error::{runUrl} succeeded, but {repository} has no release for commit {run.HeadSha}.");
+            GitHubActions.Error($"{runUrl} succeeded, but {repository} has no release for commit {run.HeadSha}.");
             return Failure;
         }
 
@@ -168,12 +168,11 @@ internal static partial class Program
         var dispatch = await GhAsync(cancellationToken, arguments).ConfigureAwait(false);
         if (dispatch is { ExitStatus.ExitCode: not 0 })
         {
-            Console.WriteLine(
-                $"::error::Could not start {entry.Workflow} in {entry.Repository}: {dispatch.StandardError.Trim()}");
+            GitHubActions.Error($"Could not start {entry.Workflow} in {entry.Repository}: {dispatch.StandardError.Trim()}");
             return null;
         }
 
-        Console.Write(dispatch.StandardOutput);
+        GitHubActions.Info(dispatch.StandardOutput);
         var runId = RunLink().Match(dispatch.StandardOutput
             + dispatch.StandardError) is { Success: true } link
             ? link.Groups[1].Value
@@ -193,8 +192,7 @@ internal static partial class Program
 
         if (runId is null)
         {
-            Console.WriteLine(
-                $"::error::{entry.Workflow} in {entry.Repository} started, but its run could not be found.");
+            GitHubActions.Error($"{entry.Workflow} in {entry.Repository} started, but its run could not be found.");
         }
 
         return runId;
@@ -345,7 +343,7 @@ internal static partial class Program
         {
             if (ReleasePackages(release) is not ({ } version, [_, ..] ids))
             {
-                Console.WriteLine($"::error::Release {release.TagName} in {repository} has no .nupkg assets.");
+                GitHubActions.Error($"Release {release.TagName} in {repository} has no .nupkg assets.");
                 return Failure;
             }
 
@@ -358,7 +356,7 @@ internal static partial class Program
                 }
             }
 
-            Console.WriteLine($"Using {release.TagName} {version}: {string.Join(", ", ids)}");
+            GitHubActions.Info($"Using {release.TagName} {version}: {string.Join(", ", ids)}");
         }
 
         var first = releases[0];

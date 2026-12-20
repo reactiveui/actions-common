@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -9,11 +11,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using static System.Environment;
+using ActionsCommon;
 
 if (args is not [var planJson, var resultsDir])
 {
-    Console.WriteLine("::error::Expected the plan and results folder arguments.");
+    GitHubActions.Error("Expected the plan and results folder arguments.");
     return UsageError;
 }
 
@@ -25,13 +27,11 @@ var remaining = Remaining(plan, results);
 
 var summary = Summary(plan, results, remaining);
 
-await File.AppendAllTextAsync(GetEnvironmentVariable("GITHUB_STEP_SUMMARY")!, summary).ConfigureAwait(false);
+await GitHubActions.AppendSummaryAsync(summary, CancellationToken.None).ConfigureAwait(false);
 
-var outputs = $"results={AllResults(plan, results).ToJsonString()}\nremaining={string.Join(",", remaining)}\n";
+GitHubActions.SetOutputs(("results", AllResults(plan, results).ToJsonString()), ("remaining", string.Join(",", remaining)));
 
-await File.AppendAllTextAsync(GetEnvironmentVariable("GITHUB_OUTPUT")!, outputs).ConfigureAwait(false);
-
-Console.Write(summary);
+GitHubActions.Info(summary);
 
 return remaining.Count > 0 ? 1 : 0;
 

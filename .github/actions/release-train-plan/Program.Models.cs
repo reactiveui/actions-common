@@ -5,6 +5,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using ActionsCommon;
 
 /// <summary>Plans the release train: the order and level of every repository to release.</summary>
 internal static partial class Program
@@ -46,7 +47,7 @@ internal static partial class Program
                 || config["owner"]?.GetValue<string>() is not { Length: > 0 } owner
                 || config["repositories"] is not JsonArray repositoryNodes)
             {
-                Console.WriteLine($"::error::{path} needs an owner and a repositories list.");
+                GitHubActions.Error($"{path} needs an owner and a repositories list.");
                 return null;
             }
 
@@ -137,13 +138,13 @@ internal static partial class Program
             {
                 if (node?["name"]?.GetValue<string>() is not { Length: > 0 } name)
                 {
-                    Console.WriteLine("::error::Every repository needs a name.");
+                    GitHubActions.Error("Every repository needs a name.");
                     return null;
                 }
 
                 if (!repositories.TryAdd(name, node.AsObject()))
                 {
-                    Console.WriteLine($"::error::{name} is listed twice.");
+                    GitHubActions.Error($"{name} is listed twice.");
                     return null;
                 }
 
@@ -170,7 +171,7 @@ internal static partial class Program
                     var dependencyName = dependency!.GetValue<string>();
                     if (FindIn(order, dependencyName) is not { } known)
                     {
-                        Console.WriteLine($"::error::{name} depends on {dependencyName}, which is not in the config.");
+                        GitHubActions.Error($"{name} depends on {dependencyName}, which is not in the config.");
                         return null;
                     }
 
@@ -196,7 +197,7 @@ internal static partial class Program
             {
                 if (Walk(name, order.Count, direct) is not { } found)
                 {
-                    Console.WriteLine($"::error::{name} depends on itself through dependsOn.");
+                    GitHubActions.Error($"{name} depends on itself through dependsOn.");
                     return null;
                 }
 

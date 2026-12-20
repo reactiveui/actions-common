@@ -1,4 +1,6 @@
 #!/usr/bin/env dotnet run
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -12,6 +14,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using ActionsCommon;
 
 var srcDir = args is [var first, ..] ? first : ".";
 
@@ -21,11 +24,11 @@ var projectFilters = Program.List(args, Program.ProjectFilterPosition);
 
 var projects = Program.Projects(srcDir, projectFilters);
 
-Console.WriteLine($"projects: {projects.Count}");
+GitHubActions.Info($"projects: {projects.Count}");
 
 var pairs = Program.Pairs(projects, srcDir, filters);
 
-Console.WriteLine($"pairs to regenerate: {pairs.Count}");
+GitHubActions.Info($"pairs to regenerate: {pairs.Count}");
 
 List<string> failures = [];
 
@@ -53,7 +56,7 @@ foreach (var (project, tfm) in pairs)
     var message = string.Create(
         CultureInfo.InvariantCulture,
         $"[{index}/{pairs.Count}] {(failed ? "FAIL" : "ok")} {name} {tfm} ({elapsed.TotalSeconds:F0}s)");
-    Console.WriteLine(message);
+    GitHubActions.Info(message);
     Console.Out.Flush();
     if (!failed)
     {
@@ -63,24 +66,21 @@ foreach (var (project, tfm) in pairs)
     failures.Add($"{name} {tfm} (exit {code}, baseline {(wrote ? "written" : "empty or missing")})");
     if (failures.Count >= Program.MaximumFailures)
     {
-        Console.WriteLine($"giving up after {Program.MaximumFailures} failures");
+        GitHubActions.Info($"giving up after {Program.MaximumFailures} failures");
         return 1;
     }
 
     foreach (var line in Program.Tail(output))
     {
-        Console.WriteLine($"    {line}");
+        GitHubActions.Info($"    {line}");
     }
 }
 
-Console.WriteLine();
-
-Console.WriteLine(
-    failures is [] ? $"ALL {pairs.Count} BASELINES REGENERATED" : $"FAILED {failures.Count} of {pairs.Count}:");
+GitHubActions.Info(failures is [] ? $"ALL {pairs.Count} BASELINES REGENERATED" : $"FAILED {failures.Count} of {pairs.Count}:");
 
 foreach (var failure in failures)
 {
-    Console.WriteLine($"  {failure}");
+    GitHubActions.Info($"  {failure}");
 }
 
 return failures is [] ? 0 : 1;
@@ -162,7 +162,7 @@ internal static partial class Program
             var (output, code) = Run(["msbuild", project, "-getProperty:TargetFrameworks", "-nologo"], srcDir);
             if (code != 0)
             {
-                Console.WriteLine($"!! could not evaluate {Path.GetFileName(project)}: {output.Trim()}");
+                GitHubActions.Info($"!! could not evaluate {Path.GetFileName(project)}: {output.Trim()}");
                 continue;
             }
 

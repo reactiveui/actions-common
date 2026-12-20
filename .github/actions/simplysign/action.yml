@@ -21,21 +21,13 @@ inputs:
     description: 'RFC3161 timestamp authority URL.'
     required: false
     default: 'http://time.certum.pl'
-  safesign-version:
-    description: 'Version of the SafeSign .NET tool to install.'
-    required: false
-    # renovate: datasource=nuget depName=SafeSign
-    default: '1.0.0'
 
 runs:
   using: composite
   steps:
-    - name: Install SafeSign
+    - name: Install the latest stable SafeSign
       shell: bash
-      env:
-        SAFESIGN_VERSION: ${{ inputs.safesign-version }}
-      run: |
-        dotnet tool install --tool-path "$RUNNER_TEMP/dotnet-tools" SafeSign --version "$SAFESIGN_VERSION"
+      run: dotnet tool update --tool-path "$RUNNER_TEMP/dotnet-tools" SafeSign
 
     - name: Sign packages with SafeSign + verify
       shell: bash
@@ -43,4 +35,4 @@ runs:
         TS_URL: ${{ inputs.timestamp-url }}
         PKG_GLOB: ${{ inputs.packages-glob }}
       working-directory: ${{ runner.temp }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/certum-sign.cs" -- "$TS_URL" "$PKG_GLOB"
+      run: dotnet run --file "$GITHUB_ACTION_PATH/simplysign.cs" -- "$TS_URL" "$PKG_GLOB"

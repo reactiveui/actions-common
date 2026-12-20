@@ -1,3 +1,6 @@
+#!/usr/bin/env -S dotnet run --file
+#:include ../GitHubActions.cs
+
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -7,6 +10,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using ActionsCommon;
 using static System.Environment;
 
 return Program.Run(args);
@@ -27,13 +31,13 @@ internal static partial class Program
     {
         if (args is not [var bump, var tagPrefix, var pushTag, var preReleaseId])
         {
-            Console.WriteLine("::error::Expected the bump, tag prefix, push-tag and pre-release id arguments.");
+            GitHubActions.Error("Expected the bump, tag prefix, push-tag and pre-release id arguments.");
             return UsageError;
         }
 
         if (bump is "")
         {
-            Console.WriteLine("::notice::No bump requested; skipping version/tag computation (CI pre-release path).");
+            GitHubActions.Notice("No bump requested; skipping version/tag computation (CI pre-release path).");
             return 0;
         }
 
@@ -47,26 +51,27 @@ internal static partial class Program
         var latest = LatestRelease(tagPrefix);
         if (latest is null)
         {
-            Console.WriteLine($"::notice::No RTM tag ({tagPrefix}X.Y.Z) found in history; seeding first release from 0.0.0.");
+            GitHubActions.Notice($"No RTM tag ({tagPrefix}X.Y.Z) found in history; seeding first release from 0.0.0.");
         }
 
         var last = latest ?? new Version(0, 0, 0);
         var core = Bump(last, bump);
         var version = preReleaseId is "" ? core.ToString() : $"{core}-{preReleaseId}.{NextCounter(tagPrefix, core, preReleaseId)}";
         var tag = $"{tagPrefix}{version}";
-        Console.WriteLine($"Latest RTM tag: {tagPrefix}{last} -> next ({bump}{(preReleaseId is "" ? string.Empty : $", {preReleaseId}")}): {tag}");
+        GitHubActions.Info($"Latest RTM tag: {tagPrefix}{last} -> next ({bump}{(preReleaseId is "" ? string.Empty : $", {preReleaseId}")}): {tag}");
 
         if (Process.Run("git", ["rev-parse", "-q", "--verify", $"refs/tags/{tag}"], silent: true) is { ExitCode: 0 })
         {
-            Console.WriteLine($"::error::Tag {tag} already exists. Refusing to re-release an existing version.");
+            GitHubActions.Error($"Tag {tag} already exists. Refusing to re-release an existing version.");
             return Failure;
         }
 
         CreateTag(tag, pushTag is "true");
 
         // MinVer's MSBuild task stamps this verbatim instead of walking git.
-        File.AppendAllText(GetEnvironmentVariable("GITHUB_ENV")!, $"MINVERVERSIONOVERRIDE={version}\n");
-        File.AppendAllText(GetEnvironmentVariable("GITHUB_OUTPUT")!, $"version={version}\ntag={tag}\nprerelease={(preReleaseId is "" ? "false" : "true")}\n");
+        var isPreRelease = preReleaseId is "" ? "false" : "true";
+        GitHubActions.ExportVariable("MINVERVERSIONOVERRIDE", version);
+        GitHubActions.SetOutputs(("version", version), ("tag", tag), ("prerelease", isPreRelease));
         return 0;
     }
 
@@ -78,14 +83,14 @@ internal static partial class Program
     {
         if (bump is not ("major" or "minor" or "patch"))
         {
-            Console.WriteLine($"::error::bump must be one of major|minor|patch (got '{bump}').");
+            GitHubActions.Error($"bump must be one of major|minor|patch (got '{bump}').");
             return false;
         }
 
         // No dots, so "<core>-<id>.<N>" has exactly one numeric counter to parse.
         if (preReleaseId is not "" && !PreReleaseIdentifier().IsMatch(preReleaseId))
         {
-            Console.WriteLine($"::error::pre-release-id '{preReleaseId}' must be a SemVer 2.0 alphanumeric/hyphen identifier (no dots).");
+            GitHubActions.Error($"pre-release-id '{preReleaseId}' must be a SemVer 2.0 alphanumeric/hyphen identifier (no dots).");
             return false;
         }
 
@@ -114,11 +119,11 @@ internal static partial class Program
             _ = Git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
             _ = Git("tag", tag);
             _ = Git("push", "origin", tag);
-            Console.WriteLine($"Pushed tag {tag}.");
+            GitHubActions.Success($"Pushed tag {tag}.");
         }
         else
         {
-            Console.WriteLine($"::notice::push-tag=false: computed {tag} but not creating it now (deferred, e.g. to GitHub release creation).");
+            GitHubActions.Notice($"push-tag=false: computed {tag} but not creating it now (deferred, e.g. to GitHub release creation).");
         }
     }
 
@@ -190,7 +195,7 @@ internal static partial class Program
         Console.Error.Write(result.StandardError);
         if (result is not { ExitStatus.ExitCode: 0 })
         {
-            Console.WriteLine($"::error::git {string.Join(' ', arguments)} failed with exit code {result.ExitStatus.ExitCode}.");
+            GitHubActions.Error($"git {string.Join(' ', arguments)} failed with exit code {result.ExitStatus.ExitCode}.");
             Exit(result.ExitStatus.ExitCode);
         }
 
