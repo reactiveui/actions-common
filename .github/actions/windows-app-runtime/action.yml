@@ -23,12 +23,17 @@ runs:
         WINDOWS_APP_RUNTIME_VERSION: ${{ inputs.version }}
       run: Write-Error -Message "windowsAppRuntimeVersion must be <major>.<minor>, got '$env:WINDOWS_APP_RUNTIME_VERSION'."
 
+    # Runtime 1.x registers as Microsoft.WindowsAppRuntime.<major>.<minor>. From 2.0 the name holds only the major version
+    # (Microsoft.WindowsAppRuntime.2) and the minor is in the package version (2.7.2.0), so both checks match either form.
     - name: Look for the runtime
       id: before
       shell: pwsh
       env:
         WINDOWS_APP_RUNTIME_VERSION: ${{ inputs.version }}
-      run: Add-Content -Path $env:GITHUB_OUTPUT -Value ('registered=' + [bool](Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.$env:WINDOWS_APP_RUNTIME_VERSION"))
+      run: |
+        $major = $env:WINDOWS_APP_RUNTIME_VERSION -replace '\..*$'
+        $runtimes = Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.$major*" | Where-Object { $_.Name -eq "Microsoft.WindowsAppRuntime.$env:WINDOWS_APP_RUNTIME_VERSION" -or ($_.Name -eq "Microsoft.WindowsAppRuntime.$major" -and $_.Version.StartsWith("$env:WINDOWS_APP_RUNTIME_VERSION.")) }
+        Add-Content -Path $env:GITHUB_OUTPUT -Value ('registered=' + [bool]$runtimes)
 
     - name: Download the Windows App Runtime installer
       if: steps.before.outputs.registered != 'True'
@@ -49,7 +54,10 @@ runs:
       shell: pwsh
       env:
         WINDOWS_APP_RUNTIME_VERSION: ${{ inputs.version }}
-      run: Add-Content -Path $env:GITHUB_OUTPUT -Value ('registered=' + [bool](Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.$env:WINDOWS_APP_RUNTIME_VERSION"))
+      run: |
+        $major = $env:WINDOWS_APP_RUNTIME_VERSION -replace '\..*$'
+        $runtimes = Get-AppxPackage -Name "Microsoft.WindowsAppRuntime.$major*" | Where-Object { $_.Name -eq "Microsoft.WindowsAppRuntime.$env:WINDOWS_APP_RUNTIME_VERSION" -or ($_.Name -eq "Microsoft.WindowsAppRuntime.$major" -and $_.Version.StartsWith("$env:WINDOWS_APP_RUNTIME_VERSION.")) }
+        Add-Content -Path $env:GITHUB_OUTPUT -Value ('registered=' + [bool]$runtimes)
 
     - name: List registered runtimes
       shell: pwsh
