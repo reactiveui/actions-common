@@ -90,12 +90,22 @@ on:
       sourceRef:
         type: string
         default: ''
-        description: 'Git ref (branch, tag, or SHA) to build/pack. Empty = the ref that triggered the run (normally the default branch). Use this to re-release historical source (e.g. a tag) with the current signing pipeline.'
+        description: 'Git ref (branch, tag, or SHA) to build/pack. Empty = the ref that triggered the run (normally the default branch). Use this to re-release historical source (e.g. a tag) with the current signing pipeline. A SHA must be reachable from a branch or tag.'
 
       artifactSuffix:
         type: string
         default: ''
         description: 'Suffix for unsigned-nuget and signed-nuget artifact names, such as -binding when releasing several package families in one run.'
+
+      generateSbom:
+        type: boolean
+        default: true
+        description: 'Write a CycloneDX SBOM for each package, store it inside the package before signing and attach it to the GitHub release.'
+
+      attestPackages:
+        type: boolean
+        default: true
+        description: 'Create GitHub artifact attestations for the signed packages: their build provenance and, with generateSbom, the release SBOM. The calling job must grant id-token: write and attestations: write, whatever this is set to.'
 
     outputs:
       semver2:
@@ -126,26 +136,33 @@ on:
 
 jobs:
   build:
-    name: build
+    name: Build and pack the release
     permissions:
       contents: read # check out the code to pack; workflow-common-create-release creates the tag
     environment:
       name: release
     runs-on: ${{ inputs.buildOs }}
+    timeout-minutes: 180
     outputs:
       semver2: ${{ steps.minver.outputs.SemVer2 }}
       tag: ${{ steps.tagname.outputs.tag }}
       prerelease: ${{ steps.tagname.outputs.prerelease }}
       sourceSha: ${{ steps.tagname.outputs.sha }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sourceRef }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      # The full-history checkout already holds every branch and tag, so no second fetch is needed.
+      - name: Switch to the source ref
+        if: inputs.sourceRef != ''
+        uses: $/.github/actions/source-ref-checkout
+        with:
+          source-ref: ${{ inputs.sourceRef }}
+
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
@@ -203,7 +220,7 @@ jobs:
           create-packages: 'true'
           package-output: packages
 
-      - name: Build (UNO)
+      - name: Build the Uno solution with MSBuild
         if: inputs.useUNO == true
         uses: $/.github/actions/dotnet-build-uno
         with:
@@ -212,7 +229,7 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
 
       # SOLUTION_FILE stays unquoted so an empty value passes no argument.
-      - name: Pack NuGet packages (UNO)
+      - name: Pack the Uno NuGet packages
         if: inputs.useUNO == true
         shell: bash
         working-directory: ${{ inputs.srcFolder }}
@@ -221,7 +238,7 @@ jobs:
           SOLUTION_FILE: ${{ inputs.solutionFile }}
         run: dotnet pack --no-restore --configuration "$CONFIGURATION" $SOLUTION_FILE -o "${GITHUB_WORKSPACE}/packages"
 
-      - name: Build and pack (MSBuild)
+      - name: Build and pack with MSBuild
         if: inputs.msbuildSolutionFile != ''
         uses: $/.github/actions/dotnet-build-uno
         with:
@@ -230,23 +247,38 @@ jobs:
           solution-file: ${{ inputs.msbuildSolutionFile }}
           package-output: ${{ github.workspace }}/packages
 
-      - name: Upload unsigned packages
+      # Runs before signing: the signature covers the whole package, so nothing can be added after it.
+      - name: Generate the SBOM of each package
+        if: inputs.generateSbom
+        uses: $/.github/actions/sbom-generate
+        with:
+          src-folder: ${{ inputs.srcFolder }}
+          packages-folder: packages
+          output-folder: packages
+          release-sbom-name: release${{ inputs.artifactSuffix }}
+
+      - name: Upload the unsigned packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned-nuget${{ inputs.artifactSuffix }}
-          path: packages/*.nupkg
+          path: |
+            packages/*.nupkg
+            packages/*.cdx.json
           if-no-files-found: error
 
   sign:
-    name: sign
+    name: Sign the packages
     needs: build
     # Signing works on the downloaded packages and needs no repository access.
-    permissions: {}
+    permissions:
+      id-token: write # request the short-lived certificate that signs the attestations
+      attestations: write # store the attestations in the repository
     environment:
       name: release
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
@@ -267,9 +299,26 @@ jobs:
           packages-glob: 'signed/*.nupkg'
           timestamp-url: ${{ inputs.signingTimestampUrl }}
 
-      - name: Upload Signed Packages
+      # Attested after signing, because signing changes each package's digest. The statements cover the packages on the
+      # GitHub release. nuget.org adds its own signature to a package, so its copy has another digest.
+      - name: Attest the build provenance of the signed packages
+        if: inputs.attestPackages
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: signed/*.nupkg
+
+      - name: Attest the release SBOM for the signed packages
+        if: inputs.attestPackages && inputs.generateSbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: signed/*.nupkg
+          sbom-path: signed/release${{ inputs.artifactSuffix }}.cdx.json
+
+      - name: Upload the signed packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-nuget${{ inputs.artifactSuffix }}
-          path: signed/*.nupkg
+          path: |
+            signed/*.nupkg
+            signed/*.cdx.json
           if-no-files-found: error

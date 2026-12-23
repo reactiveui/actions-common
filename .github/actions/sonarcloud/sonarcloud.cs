@@ -6,7 +6,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text.Unicode;
-using System.Xml.Linq;
+using System.Xml;
 using ActionsCommon;
 using static System.Environment;
 
@@ -43,17 +43,23 @@ internal static partial class Program
     /// <summary>Allows the Java calls Sonar's own plugins make, which JDK 24 and later warn about. JDK 23 and later accept it.</summary>
     private const string AllowUnsafeMemory = "--sun-misc-unsafe-memory-access=allow";
 
+    /// <summary>The XML namespace of the scanner's ProjectInfo.xml files.</summary>
+    private const string ProjectInfoNamespace = "http://www.sonarsource.com/msbuild/integration/2015/1";
+
     /// <summary>The folder the build writes its analysis into, under the folder begin ran in.</summary>
     private static readonly string AnalysisOutput = Path.Combine(".sonarqube", "out");
 
     /// <summary>The folder the build writes each project's settings into, its list of files among them.</summary>
     private static readonly string AnalysisSettings = Path.Combine(".sonarqube", "conf");
 
-    /// <summary>The XML namespace of the scanner's ProjectInfo.xml files.</summary>
-    private static readonly XNamespace ProjectInfoNamespace = "http://www.sonarsource.com/msbuild/integration/2015/1";
-
     /// <summary>Walks every subfolder, hidden ones included, when finding Cobertura reports.</summary>
     private static readonly EnumerationOptions RecursiveReports = new() { RecurseSubdirectories = true, AttributesToSkip = 0 };
+
+    /// <summary>Reads scanner and coverage XML without layout whitespace. A document type is read, and nothing outside the file is fetched for it.</summary>
+    private static readonly XmlReaderSettings ReportReader = new() { IgnoreWhitespace = true, DtdProcessing = DtdProcessing.Parse, XmlResolver = null };
+
+    /// <summary>Writes a coverage report with one element on each line.</summary>
+    private static readonly XmlWriterSettings ReportWriter = new() { Indent = true };
 
     /// <summary>Rules ignored in every analysis.</summary>
     /// <remarks>
@@ -138,9 +144,10 @@ internal static partial class Program
         RemoveUnreadableFiles();
         SetEnvironmentVariable(JavaOptionsVariable, $"{GetEnvironmentVariable(JavaOptionsVariable)} {AllowUnsafeMemory}".TrimStart());
         var standIns = CreateFileBasedAppProjectStandIns();
+        int exitCode;
         try
         {
-            return GitHubActions.RunGroup("SonarScanner end", ScannerPath(), ["end", $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}"]);
+            exitCode = GitHubActions.RunGroup("SonarScanner end", ScannerPath(), ["end", $"/d:sonar.token={GetEnvironmentVariable(TokenVariable)}"]);
         }
         finally
         {
@@ -149,6 +156,45 @@ internal static partial class Program
                 File.Delete(standIn);
             }
         }
+
+        WriteEndSummary(exitCode);
+        return exitCode;
+    }
+
+    /// <summary>Writes the analysis result and a link to the SonarCloud report to the job summary.</summary>
+    /// <param name="exitCode">The exit code of the scanner's end step.</param>
+    private static void WriteEndSummary(int exitCode)
+    {
+        // The scanner waits for the quality gate, so a red gate is one of the reasons its end step fails.
+        var result = exitCode is 0
+            ? "analysis uploaded and the quality gate passed"
+            : $"the scanner end step failed (exit {exitCode}). A red quality gate fails this step";
+        var link = FindDashboardUrl() is { } url ? $"[Open the SonarCloud report]({url}).\n\n" : string.Empty;
+        GitHubActions.AppendSummary($"### {GitHubActions.StatusIcon(exitCode is 0)} SonarCloud: {result}\n\n{link}");
+    }
+
+    /// <summary>Reads the report address the scanner recorded for this analysis.</summary>
+    /// <returns>The dashboard URL, or null when the scanner did not record one.</returns>
+    private static string? FindDashboardUrl()
+    {
+        const string key = "dashboardUrl=";
+        if (!Directory.Exists(AnalysisOutput))
+        {
+            return null;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(AnalysisOutput, "report-task.txt", RecursiveReports))
+        {
+            foreach (var line in File.ReadLines(file))
+            {
+                if (line.StartsWith(key, StringComparison.Ordinal) && Uri.TryCreate(line[key.Length..].Trim(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps)
+                {
+                    return url.AbsoluteUri;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Creates an empty file at the project path of each file-based app the build recorded.</summary>
@@ -221,19 +267,47 @@ internal static partial class Program
     private static string? FindAnalyzedFolder()
     {
         var configuration = Path.Combine(".sonarqube", "conf", "SonarQubeAnalysisConfig.xml");
-        if (File.Exists(configuration))
+        if (File.Exists(configuration) && ReadProjectBaseDir(configuration) is { } baseDir)
         {
-            foreach (var property in XDocument.Load(configuration).Descendants())
-            {
-                if ((string?)property.Attribute("Name") == "sonar.projectBaseDir")
-                {
-                    return Path.GetFullPath(property.Value);
-                }
-            }
+            return Path.GetFullPath(baseDir);
         }
 
         var current = Directory.GetCurrentDirectory();
         return AnalyzedProjects().TrueForAll(project => IsInside(current, project)) ? current : null;
+    }
+
+    /// <summary>Reads the sonar.projectBaseDir property from the scanner's configuration.</summary>
+    /// <param name="configuration">The SonarQubeAnalysisConfig.xml file.</param>
+    /// <returns>The property's value, or null when the configuration does not set it.</returns>
+    private static string? ReadProjectBaseDir(string configuration)
+    {
+        using var reader = XmlReader.Create(configuration, ReportReader);
+        while (reader.Read())
+        {
+            if (reader.NodeType is XmlNodeType.Element && reader.GetAttribute("Name") is "sonar.projectBaseDir")
+            {
+                return reader.ReadElementContentAsString();
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads the project path from one of the scanner's ProjectInfo.xml files.</summary>
+    /// <param name="projectInfo">The ProjectInfo.xml file.</param>
+    /// <returns>The project file's full path, or null when the file records none.</returns>
+    private static string? ReadProjectPath(string projectInfo)
+    {
+        using var reader = XmlReader.Create(projectInfo, ReportReader);
+        while (reader.Read())
+        {
+            if (reader is { NodeType: XmlNodeType.Element, Depth: 1, LocalName: "FullPath", NamespaceURI: ProjectInfoNamespace })
+            {
+                return reader.ReadElementContentAsString();
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Lists the projects the build recorded.</summary>
@@ -248,7 +322,7 @@ internal static partial class Program
 
         foreach (var projectInfo in Directory.EnumerateFiles(AnalysisOutput, "ProjectInfo.xml", SearchOption.AllDirectories))
         {
-            if (XDocument.Load(projectInfo).Root?.Element(ProjectInfoNamespace + "FullPath")?.Value is { } projectPath)
+            if (ReadProjectPath(projectInfo) is { } projectPath)
             {
                 projects.Add(projectPath);
             }
@@ -386,27 +460,120 @@ internal static partial class Program
     /// <param name="resolved">Previously resolved raw paths.</param>
     private static void RewriteCoberturaReport(string reportPath, string workspace, Dictionary<string, string?> resolved)
     {
-        var document = XDocument.Load(reportPath);
+        // The report is copied node by node into a second file, which replaces the report only when a path changed.
+        var rewritten = $"{reportPath}.rewritten";
         var changed = false;
-        foreach (var element in document.Descendants("class"))
+        using (var reader = XmlReader.Create(reportPath, ReportReader))
+        using (var writer = XmlWriter.Create(rewritten, ReportWriter))
         {
-            if (element.Attribute("filename") is not { Value.Length: > 0 } attribute
-                || ResolveReportFile(attribute.Value, workspace, resolved) is not { } localPath
-                || string.Equals(attribute.Value, localPath, StringComparison.Ordinal))
+            while (reader.Read())
             {
-                continue;
+                changed |= CopyReportNode(reader, writer, workspace, resolved);
             }
-
-            attribute.Value = localPath;
-            changed = true;
         }
 
-        if (!changed)
+        if (changed)
         {
+            File.Move(rewritten, reportPath, overwrite: true);
             return;
         }
 
-        document.Save(reportPath);
+        File.Delete(rewritten);
+    }
+
+    /// <summary>Copies the reader's current node to the writer, with local paths in the filename attribute of class elements.</summary>
+    /// <param name="reader">The report reader, on the node to copy.</param>
+    /// <param name="writer">The writer of the copy.</param>
+    /// <param name="workspace">The full path of GITHUB_WORKSPACE.</param>
+    /// <param name="resolved">Previously resolved raw paths.</param>
+    /// <returns>Whether the copy differs from the node.</returns>
+    private static bool CopyReportNode(XmlReader reader, XmlWriter writer, string workspace, Dictionary<string, string?> resolved)
+    {
+        switch (reader.NodeType)
+        {
+            case XmlNodeType.Element:
+            {
+                return CopyReportElement(reader, writer, workspace, resolved);
+            }
+
+            case XmlNodeType.EndElement:
+            {
+                writer.WriteFullEndElement();
+                return false;
+            }
+
+            case XmlNodeType.Text:
+            {
+                writer.WriteString(reader.Value);
+                return false;
+            }
+
+            case XmlNodeType.CDATA:
+            {
+                writer.WriteCData(reader.Value);
+                return false;
+            }
+
+            case XmlNodeType.Comment:
+            {
+                writer.WriteComment(reader.Value);
+                return false;
+            }
+
+            case XmlNodeType.ProcessingInstruction:
+            {
+                writer.WriteProcessingInstruction(reader.Name, reader.Value);
+                return false;
+            }
+
+            case XmlNodeType.DocumentType:
+            {
+                writer.WriteDocType(reader.Name, reader.GetAttribute("PUBLIC"), reader.GetAttribute("SYSTEM"), reader.Value);
+                return false;
+            }
+
+            default:
+            {
+                // The writer adds its own XML declaration and indentation.
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Copies the reader's current element start and attributes to the writer.</summary>
+    /// <param name="reader">The report reader, on an element.</param>
+    /// <param name="writer">The writer of the copy.</param>
+    /// <param name="workspace">The full path of GITHUB_WORKSPACE.</param>
+    /// <param name="resolved">Previously resolved raw paths.</param>
+    /// <returns>Whether a filename attribute changed.</returns>
+    private static bool CopyReportElement(XmlReader reader, XmlWriter writer, string workspace, Dictionary<string, string?> resolved)
+    {
+        var isClass = reader.LocalName is "class";
+        var isEmpty = reader.IsEmptyElement;
+        var changed = false;
+        writer.WriteStartElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+        while (reader.MoveToNextAttribute())
+        {
+            var value = reader.Value;
+            if (isClass
+                && reader.LocalName is "filename"
+                && value.Length > 0
+                && ResolveReportFile(value, workspace, resolved) is { } localPath
+                && !string.Equals(value, localPath, StringComparison.Ordinal))
+            {
+                value = localPath;
+                changed = true;
+            }
+
+            writer.WriteAttributeString(reader.Prefix, reader.LocalName, reader.NamespaceURI, value);
+        }
+
+        if (isEmpty)
+        {
+            writer.WriteEndElement();
+        }
+
+        return changed;
     }
 
     /// <summary>Finds the local workspace file corresponding to a Cobertura filename from any runner operating system.</summary>

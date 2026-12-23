@@ -64,11 +64,12 @@ on:
 
 jobs:
   changes:
-    name: changes
+    name: Detect changed projects
     if: >-
       !inputs.changesChecked && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read # check out the commits to compare
     outputs:
@@ -106,6 +107,7 @@ jobs:
       ((inputs.changesChecked && inputs.runsOn != '') ||
       (needs.changes.outputs.configured == 'true' && needs.changes.outputs.code != 'false')) }}
     runs-on: ${{ matrix.group == 'dependencies' && (inputs.runsOn || needs.changes.outputs.runner) || 'ubuntu-latest' }}
+    timeout-minutes: 90
     permissions:
       contents: read # check out the code to scan
     env:
@@ -119,7 +121,7 @@ jobs:
           '[{"group":"all","title":"Snyk scans"}]' ||
           '[{"group":"dependencies","title":"Snyk dependencies"},{"group":"repository","title":"Snyk source and configuration"}]')) }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         id: checkout
         if: env.SNYK_CONFIGURED == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -128,7 +130,7 @@ jobs:
           # A build needs the history that version stamping reads.
           fetch-depth: 0
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         id: environment
         if: steps.checkout.outcome == 'success'
         uses: $/.github/actions/dotnet-environment

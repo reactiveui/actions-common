@@ -113,6 +113,17 @@ internal static partial class Program
             string.Create(
                 CultureInfo.InvariantCulture,
                 $"Detected changes: Files={files?.Length ?? 0}, Code={code}, Workflows={workflows}, macOS={macOs}, Android={android}, Simulators={simulators}, Analysis runner={runnerDisplay}."));
+        string[][] rows =
+        [
+            ["Files compared", ComparedFiles(files)],
+            ["Code outside .github changed", YesNo(code)],
+            ["Workflows or actions changed", YesNo(workflows)],
+            ["macOS build needed", YesNo(macOs)],
+            ["Android device tests needed", YesNo(android)],
+            ["Apple simulator tests needed", Simulators(simulators)],
+            ["Analysis runner", runnerDisplay],
+        ];
+        await GitHubActions.AppendSummaryAsync($"### Changed areas\n\n{GitHubActions.MarkdownTable(["Check", "Result"], rows)}", cancellationToken).ConfigureAwait(false);
         await GitHubActions.SetOutputsAsync(
             [
                 ("code", Format(code)),
@@ -818,6 +829,22 @@ internal static partial class Program
     /// <param name="value">The boolean value.</param>
     /// <returns>The lowercase value.</returns>
     private static string Format(bool value) => value ? "true" : "false";
+
+    /// <summary>Formats a flag for the job summary.</summary>
+    /// <param name="value">The flag.</param>
+    /// <returns>"yes" or "no".</returns>
+    private static string YesNo(bool value) => value ? "yes" : "no";
+
+    /// <summary>Describes how many files the comparison covered.</summary>
+    /// <param name="files">The changed files, or null when the event has no comparison.</param>
+    /// <returns>The count, or why there is none.</returns>
+    private static string ComparedFiles(string[]? files) =>
+        files is null ? "No comparison for this event, so everything counts as changed" : files.Length.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Describes the selected simulator platforms.</summary>
+    /// <param name="simulators">The JSON array of platforms, or empty.</param>
+    /// <returns>The platforms, or "no".</returns>
+    private static string Simulators(string simulators) => simulators is "" or "[]" ? "no" : simulators;
 
     /// <summary>Reads MSBuild files once from a Git revision.</summary>
     /// <param name="revision">The revision to read.</param>

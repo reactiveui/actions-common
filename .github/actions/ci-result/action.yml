@@ -13,12 +13,24 @@ inputs:
 runs:
   using: composite
   steps:
+    # The checks stay in expressions so the required check needs no SDK, download or script to give its answer.
     - name: Fail when a job failed or was cancelled
       if: contains(fromJSON(inputs.needs).*.result, 'failure') || contains(fromJSON(inputs.needs).*.result, 'cancelled')
       shell: bash
-      run: exit 1
+      run: |
+        echo "::error title=CI result::A job this check waits for failed or was cancelled. Open that job in this run for the cause."
+        echo "### ❌ CI result: a required job failed or was cancelled" >> "$GITHUB_STEP_SUMMARY"
+        exit 1
 
     - name: Fail when a job was skipped
       if: inputs.fail-on-skipped == 'true' && contains(fromJSON(inputs.needs).*.result, 'skipped')
       shell: bash
-      run: exit 1
+      run: |
+        echo "::error title=CI result::A job this check waits for was skipped, and every job must run."
+        echo "### ❌ CI result: a required job was skipped" >> "$GITHUB_STEP_SUMMARY"
+        exit 1
+
+    - name: Report that every job passed
+      shell: bash
+      run: |
+        echo "### ✅ CI result: every required job passed" >> "$GITHUB_STEP_SUMMARY"

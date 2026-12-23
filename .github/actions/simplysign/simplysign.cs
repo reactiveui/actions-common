@@ -38,16 +38,26 @@ var sign = GitHubActions.RunGroup(
 
 if (sign is not 0)
 {
+    GitHubActions.AppendSummary($"### {GitHubActions.FailedIcon} Signing {packages.Length} NuGet package(s) failed (exit {sign})\n\nSee the job log.\n\n");
     return sign;
 }
 
+var verify = 0;
+
+List<string[]> rows = [];
+
 foreach (var package in packages)
 {
-    var verify = GitHubActions.RunGroup($"Verify {package}", "dotnet", ["nuget", "verify", package, "--all", "--verbosity", "detailed"]);
+    verify = GitHubActions.RunGroup($"Verify {package}", "dotnet", ["nuget", "verify", package, "--all", "--verbosity", "detailed"]);
+    rows.Add([GitHubActions.StatusIcon(verify is 0), Path.GetFileName(package)]);
     if (verify is not 0)
     {
-        return verify;
+        break;
     }
 }
 
-return 0;
+var result = verify is 0 ? $"Signed and verified {packages.Length} NuGet package(s)" : $"A signed package failed verification ({rows.Count} of {packages.Length} checked)";
+
+GitHubActions.AppendSummary($"### {GitHubActions.StatusIcon(verify is 0)} {result}\n\n{GitHubActions.MarkdownTable(["Signature", "Package"], rows, 0)}");
+
+return verify;

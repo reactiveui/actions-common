@@ -95,10 +95,25 @@ internal static partial class Program
             // watchOS has no .NET workload. Use the checkout's shared Xcode scheme.
             string[] arguments = ["test", "-scheme", project, "-configuration", configuration, "-destination", $"platform=watchOS Simulator,id={simulator.Udid}"];
             var start = new ProcessStartInfo("xcodebuild", arguments) { WorkingDirectory = workspace };
-            return await GitHubActions.RunGroupAsync($"Run watchOS scheme {project} on {simulator.Name}", start, cancellationToken: cancellation.Token).ConfigureAwait(false);
+            var schemeExit = await GitHubActions.RunGroupAsync($"Run watchOS scheme {project} on {simulator.Name}", start, cancellationToken: cancellation.Token).ConfigureAwait(false);
+            return await SummariseAsync(schemeExit, $"{project} on {simulator.Name} ({platform.Name} {simulator.Version})").ConfigureAwait(false);
         }
 
-        return await TestAsync(Path.GetFullPath(project, workspace), framework, configuration, simulator.Udid, cancellation.Token).ConfigureAwait(false);
+        var testExit = await TestAsync(Path.GetFullPath(project, workspace), framework, configuration, simulator.Udid, cancellation.Token).ConfigureAwait(false);
+        return await SummariseAsync(testExit, $"{Path.GetFileName(project)} on {simulator.Name} ({platform.Name} {simulator.Version})").ConfigureAwait(false);
+    }
+
+    /// <summary>Writes the simulator test result to the job summary.</summary>
+    /// <param name="exitCode">The exit code of the test run.</param>
+    /// <param name="scope">The tested project or scheme and the simulator it ran on.</param>
+    /// <returns>The exit code, unchanged.</returns>
+    private static async Task<int> SummariseAsync(int exitCode, string scope)
+    {
+        var result = exitCode is 0 ? "passed" : $"failed (exit {exitCode})";
+        await GitHubActions.AppendSummaryAsync(
+            $"### {GitHubActions.StatusIcon(exitCode is 0)} Simulator tests {result}: {GitHubActions.EscapeMarkdownCell(scope)}\n\n",
+            CancellationToken.None).ConfigureAwait(false);
+        return exitCode;
     }
 
     /// <summary>Picks the simulator to test on: a device on the runtime that matches the selected Xcode's SDK, made when the image has none.</summary>

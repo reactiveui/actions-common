@@ -232,6 +232,21 @@ on:
         default: ''
         description: 'Extra arguments for the SonarScanner begin step, such as rule ignores.'
 
+      auditNuGetPackages:
+        type: boolean
+        default: true
+        description: 'List vulnerable and deprecated NuGet packages on the Linux build and write them to the job summary.'
+
+      nugetAuditFailLevel:
+        type: string
+        default: 'high'
+        description: 'Lowest vulnerability severity that fails the run: low, moderate, high or critical. "none" reports without failing.'
+
+      jobTimeoutMinutes:
+        type: number
+        default: 180
+        description: 'Minutes before a build, test or analysis job is cancelled, so a hung job frees its runner.'
+
     secrets:
       NuGetAPIKey:
         required: false
@@ -252,8 +267,9 @@ on:
 jobs:
   # Other events have no comparison, so detect-changes reports code changes and scans every project for macOS.
   changes:
-    name: changes
+    name: Detect changed projects
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read # check out the commits to compare
     outputs:
@@ -269,7 +285,7 @@ jobs:
       # A caller's analysisRunner wins. WinUI and Uno projects only build and test on Windows.
       analysis-runner: ${{ inputs.analysisRunner || ((inputs.useUNO || inputs.installWindowsAppRuntime) && 'windows-latest') || steps.changes.outputs.analysis-runner || 'windows-latest' }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
@@ -288,7 +304,7 @@ jobs:
           detect-analysis-runner: ${{ inputs.analysisRunner == '' && !inputs.useUNO && !inputs.installWindowsAppRuntime }}
 
   android-tests:
-    name: Android device tests
+    name: Test on an Android emulator
     needs: changes
     if: ${{ !cancelled() && inputs.performTests && needs.changes.outputs.android == 'true' }}
     runs-on: ubuntu-latest
@@ -296,12 +312,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Setup .NET
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
@@ -321,7 +337,7 @@ jobs:
           framework: ${{ inputs.androidTestFramework }}
 
   apple-simulator-tests:
-    name: ${{ matrix.platform }} simulator tests
+    name: Test on the ${{ matrix.platform }} simulator
     needs: changes
     if: ${{ !cancelled() && inputs.performTests && needs.changes.outputs.apple-simulators != '' && needs.changes.outputs.apple-simulators != '[]' }}
     strategy:
@@ -333,12 +349,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Setup .NET and Xcode
+      - name: Set up .NET and Xcode
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
@@ -379,7 +395,7 @@ jobs:
       analyzeJavaScript: ${{ inputs.analyzeJavaScript }}
 
   snyk-dependency-override:
-    name: Snyk runner override
+    name: Snyk dependencies on the override runner
     needs: changes
     if: >-
       ${{ needs.changes.outputs.snyk-enabled == 'true' && vars.SNYK_RUNS_ON != '' &&
@@ -415,19 +431,22 @@ jobs:
     uses: $/.github/workflows/workflow-common-snyk-pr-comment.yml
 
   sonarcloud:
-    name: ${{ needs.changes.outputs.sonar-enabled == 'true' && 'SonarCloud' || (inputs.performTests && 'collect-coverage' || 'Snyk') }}
+    name: ${{ needs.changes.outputs.sonar-enabled == 'true' && 'SonarCloud analysis and coverage report' || (inputs.performTests && 'Coverage report' || 'Security scan results') }}
     needs:
       - changes
       - build-windows
       - build-unix
       - build-msbuild
     # SonarCloud can still run when a platform fails, and merge queue runs still publish the coverage artifact.
+    # Findings the Linux build held back still need this job to fail the run.
     if: >-
       ${{ !cancelled() && ((needs.changes.result == 'success' &&
       (needs.changes.outputs.sonar-enabled == 'true' || needs.changes.outputs.snyk-enabled == 'true')) ||
+      needs.build-unix.outputs.nuget-audit-findings == 'true' ||
       (inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' &&
       (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped'))) }}
     runs-on: ${{ (needs.changes.outputs.sonar-enabled == 'true' || needs.changes.outputs.snyk-enabled == 'true') && needs.changes.outputs.analysis-runner || 'ubuntu-latest' }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
     permissions:
       contents: read # check out the commit SonarCloud and Codecov report on
       actions: write # delete the per-OS coverage artifacts after the merge
@@ -439,7 +458,7 @@ jobs:
       UPLOAD_CODECOV: ${{ inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
       COVERAGE_FOLDER: ${{ inputs.srcFolder }}/TestResults/collected
     steps:
-      - name: Checkout
+      - name: Check out the repository
         id: checkout
         if: env.RUN_SONAR == 'true' || env.RUN_SNYK == 'true' || (env.UPLOAD_CODECOV == 'true' && env.COLLECT_COVERAGE == 'true')
         continue-on-error: ${{ env.RUN_SONAR != 'true' && !(env.UPLOAD_CODECOV == 'true' && env.COLLECT_COVERAGE == 'true') }}
@@ -483,7 +502,7 @@ jobs:
           echo "::error::No platform coverage reports were found."
           exit 1
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         id: environment
         if: >-
           ${{ !cancelled() && steps.checkout.outcome == 'success' &&
@@ -532,7 +551,7 @@ jobs:
           ignore-rules: ${{ inputs.sonarIgnoreRules }}
           working-directory: ${{ inputs.srcFolder }}
 
-      - name: Build (dotnet)
+      - name: Build with the .NET CLI
         id: sonar-build-dotnet
         if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' && !inputs.useUNO }}
         uses: $/.github/actions/dotnet-build
@@ -542,7 +561,7 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
           create-packages: 'false'
 
-      - name: Build (UNO)
+      - name: Build the Uno solution with MSBuild
         id: sonar-build-uno
         if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' && inputs.useUNO }}
         uses: $/.github/actions/dotnet-build-uno
@@ -561,7 +580,7 @@ jobs:
         with:
           version: ${{ inputs.windowsAppRuntimeVersion }}
 
-      - name: Test
+      - name: Run tests and collect coverage
         if: >-
           ${{ !cancelled() && inputs.performTests &&
           (steps.sonar-build-dotnet.outcome == 'success' || steps.sonar-build-uno.outcome == 'success') &&
@@ -628,32 +647,43 @@ jobs:
             github.ref_name == github.event.repository.default_branch }}
           artifact-suffix: reporting
 
-      - name: Fail when Snyk reported container findings on Ubuntu
+      - name: Fail when Snyk reported container findings on Linux
         if: ${{ !cancelled() && needs.build-unix.outputs.snyk-container-findings == 'true' }}
         run: |
-          echo "::error::Snyk reported container findings. See the Ubuntu build summary."
+          echo "::error title=Snyk::Snyk reported container findings. See the summary of the Linux build job."
           exit 1
 
-  # Windows always builds on both x64 and Arm64. GitHub appends the matrix value to the check name.
+      - name: Fail when the NuGet audit reported vulnerable packages on Linux
+        if: ${{ !cancelled() && needs.build-unix.outputs.nuget-audit-findings == 'true' }}
+        run: |
+          echo "::error title=NuGet audit::A NuGet package has a known vulnerability at or above the failing severity. See the summary of the Linux build job."
+          exit 1
+
+  # Windows always builds on both x64 and Arm64.
   build-windows:
-    name: build-windows
+    name: Build and test on ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        include:
+          - os: windows-latest
+            label: Windows x64
+          - os: windows-11-arm
+            label: Windows Arm64
     permissions:
       contents: read # check out the code to build
     outputs:
       nbgv: ${{ steps.environment.outputs.nbgv-semver2 }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         id: environment
         uses: $/.github/actions/dotnet-environment
         with:
@@ -675,7 +705,7 @@ jobs:
           windows-packages: ${{ inputs.windowsPackages }}
           setup-app: ${{ inputs.setupApp }}
 
-      - name: Build (dotnet)
+      - name: Build with the .NET CLI
         if: inputs.useUNO == false
         uses: $/.github/actions/dotnet-build
         with:
@@ -684,7 +714,7 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
           create-packages: 'false'
 
-      - name: Build (UNO)
+      - name: Build the Uno solution with MSBuild
         if: inputs.useUNO == true
         uses: $/.github/actions/dotnet-build-uno
         with:
@@ -700,7 +730,7 @@ jobs:
         with:
           version: ${{ inputs.windowsAppRuntimeVersion }}
 
-      - name: Test
+      - name: Run tests and collect coverage
         if: inputs.performTests == true
         uses: $/.github/actions/dotnet-test
         with:
@@ -715,28 +745,29 @@ jobs:
 
   # Linux always builds. macOS builds only when the change affects projects with macOS target frameworks.
   build-unix:
-    # GitHub appends the matrix value, so the check stays build-unix (ubuntu-latest).
-    name: build-unix
+    name: Build and test on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || 'macOS' }}
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
     permissions:
       contents: read # check out the code to build
     outputs:
-      # Only the Ubuntu leg can set this output. An empty output from macOS leaves it intact.
+      # Only the Linux leg can set these outputs. An empty output from macOS leaves them intact.
       snyk-container-findings: ${{ steps.snyk-container.outputs.findings }}
+      nuget-audit-findings: ${{ steps.nuget-audit.outputs.findings }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         id: environment
         uses: $/.github/actions/dotnet-environment
         with:
@@ -760,7 +791,8 @@ jobs:
           macos-packages: ${{ inputs.macosPackages }}
           setup-app: ${{ inputs.setupApp }}
 
-      - name: Build
+      - name: Build with the .NET CLI
+        id: build
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
@@ -768,7 +800,7 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
           create-packages: 'false'
 
-      - name: Test
+      - name: Run tests and collect coverage
         if: inputs.performTests == true
         uses: $/.github/actions/dotnet-test
         with:
@@ -778,6 +810,18 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+
+      # Every event audits the packages, fork pull requests included, because the audit needs no secret.
+      - name: Audit NuGet packages for known vulnerabilities
+        id: nuget-audit
+        if: ${{ !cancelled() && inputs.auditNuGetPackages && matrix.os == 'ubuntu-latest' && steps.build.outcome == 'success' }}
+        # Report findings in the final job so they do not prevent platform coverage from being collected.
+        continue-on-error: true
+        uses: $/.github/actions/nuget-audit
+        with:
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.solutionFile }}
+          fail-level: ${{ inputs.nugetAuditFailLevel }}
 
       # The reporting runner can be Windows. Build the image on the existing Ubuntu runner in that case.
       - name: Scan the container image with Snyk
@@ -801,19 +845,20 @@ jobs:
 
   # Projects that only MSBuild can build, such as Uno.Sdk projects, build and test here so the rest keep the dotnet flow.
   build-msbuild:
-    name: build-msbuild
+    name: Build and test with MSBuild on Windows
     if: ${{ inputs.msbuildSolutionFile != '' }}
     runs-on: windows-latest
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
     permissions:
       contents: read # check out the code to build
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: |
@@ -834,14 +879,14 @@ jobs:
           windows-packages: ${{ inputs.windowsPackages }}
           setup-app: ${{ inputs.setupApp }}
 
-      - name: Build (MSBuild)
+      - name: Build with MSBuild
         uses: $/.github/actions/dotnet-build-uno
         with:
           configuration: ${{ inputs.configuration }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.msbuildSolutionFile }}
 
-      - name: Test
+      - name: Run tests and collect coverage
         if: inputs.performTests == true && inputs.msbuildPerformTests == true
         uses: $/.github/actions/dotnet-test
         with:

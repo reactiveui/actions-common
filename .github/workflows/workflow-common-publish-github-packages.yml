@@ -13,17 +13,18 @@ on:
 
 jobs:
   publish-github-packages:
-    name: publish-github-packages
+    name: Publish to GitHub Packages
     permissions:
       packages: write # push the packages to GitHub Packages
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Download packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.artifactName }}
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'

@@ -19,6 +19,18 @@ namespace ActionsCommon;
 /// </summary>
 internal static partial class GitHubActions
 {
+    /// <summary>Marks a passed row in a job summary.</summary>
+    internal const string PassedIcon = "✅";
+
+    /// <summary>Marks a failed row in a job summary.</summary>
+    internal const string FailedIcon = "❌";
+
+    /// <summary>Marks a row that needs attention in a job summary.</summary>
+    internal const string CautionIcon = "⚠️";
+
+    /// <summary>Marks a skipped row in a job summary.</summary>
+    internal const string SkippedIcon = "⏭️";
+
     /// <summary>ANSI reset sequence that closes formatting before the end of each log line.</summary>
     private const string AnsiReset = "\e[0m";
 
@@ -36,6 +48,24 @@ internal static partial class GitHubActions
 
     /// <summary>ANSI dim gray sequence used for detail labels.</summary>
     private const string AnsiDim = "\e[90m";
+
+    /// <summary>ANSI red sequence used for failure markers.</summary>
+    private const string AnsiRed = "\e[31m";
+
+    /// <summary>ANSI yellow sequence used for caution markers.</summary>
+    private const string AnsiYellow = "\e[33m";
+
+    /// <summary>GitHub rejects a step summary larger than 1024 KiB, so writes stop short of it.</summary>
+    private const int MaxSummaryBytes = 1000 * 1024;
+
+    /// <summary>Seconds in a minute.</summary>
+    private const int SecondsPerMinute = 60;
+
+    /// <summary>Durations below this many seconds show tenths of a second.</summary>
+    private const int PreciseSecondsLimit = 10;
+
+    /// <summary>The most bytes one UTF-16 character takes in UTF-8.</summary>
+    private const int MaxUtf8BytesPerChar = 3;
 
     /// <summary>Characters that require percent-escaping in workflow command message payloads.</summary>
     private static readonly SearchValues<char> DataSpecialChars = SearchValues.Create("\e%\r\n");
@@ -176,6 +206,63 @@ internal static partial class GitHubActions
     internal static void Success(string message, TextWriter? writer = null, bool? useColor = null) =>
         WriteStyledLines(message, writer ?? Console.Out, useColor ?? IsColorEnabled, $"{AnsiGreen}✔{AnsiReset} ", string.Empty, "✔ ");
 
+    /// <summary>Writes a red cross status line. It creates no annotation; use <see cref="Error"/> for that.</summary>
+    /// <param name="message">The failure text.</param>
+    /// <param name="writer">Destination writer; defaults to <see cref="Console.Out"/>.</param>
+    /// <param name="useColor">Overrides <see cref="IsColorEnabled"/> when specified.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Failure(string message, TextWriter? writer = null, bool? useColor = null) =>
+        WriteStyledLines(message, writer ?? Console.Out, useColor ?? IsColorEnabled, $"{AnsiRed}✖{AnsiReset} ", string.Empty, "✖ ");
+
+    /// <summary>Writes a yellow caution status line. It creates no annotation; use <see cref="Warning"/> for that.</summary>
+    /// <param name="message">The caution text.</param>
+    /// <param name="writer">Destination writer; defaults to <see cref="Console.Out"/>.</param>
+    /// <param name="useColor">Overrides <see cref="IsColorEnabled"/> when specified.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Caution(string message, TextWriter? writer = null, bool? useColor = null) =>
+        WriteStyledLines(message, writer ?? Console.Out, useColor ?? IsColorEnabled, $"{AnsiYellow}⚠{AnsiReset} ", string.Empty, "⚠ ");
+
+    /// <summary>Writes a dim status line for work that was skipped.</summary>
+    /// <param name="message">What was skipped and why.</param>
+    /// <param name="writer">Destination writer; defaults to <see cref="Console.Out"/>.</param>
+    /// <param name="useColor">Overrides <see cref="IsColorEnabled"/> when specified.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Skipped(string message, TextWriter? writer = null, bool? useColor = null) =>
+        WriteStyledLines(message, writer ?? Console.Out, useColor ?? IsColorEnabled, $"{AnsiDim}○ ", AnsiReset, "○ ");
+
+    /// <summary>Writes a green tick line when a check passed and a red cross line when it did not.</summary>
+    /// <param name="passed">Whether the check passed.</param>
+    /// <param name="message">The check and its result.</param>
+    /// <param name="writer">Destination writer; defaults to <see cref="Console.Out"/>.</param>
+    /// <param name="useColor">Overrides <see cref="IsColorEnabled"/> when specified.</param>
+    internal static void Outcome(bool passed, string message, TextWriter? writer = null, bool? useColor = null)
+    {
+        if (passed)
+        {
+            Success(message, writer, useColor);
+            return;
+        }
+
+        Failure(message, writer, useColor);
+    }
+
+    /// <summary>Formats a duration for a status line or summary, such as <c>4.2s</c>, <c>37s</c> or <c>3m 05s</c>.</summary>
+    /// <param name="duration">The elapsed time.</param>
+    /// <returns>The short duration text.</returns>
+    internal static string FormatDuration(TimeSpan duration)
+    {
+        var seconds = duration.TotalSeconds;
+        if (seconds < PreciseSecondsLimit)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{seconds:0.0}s");
+        }
+
+        var whole = (long)Math.Round(seconds);
+        return whole < SecondsPerMinute
+            ? string.Create(CultureInfo.InvariantCulture, $"{whole}s")
+            : string.Create(CultureInfo.InvariantCulture, $"{whole / SecondsPerMinute}m {whole % SecondsPerMinute:00}s");
+    }
+
     /// <summary>Writes an indented key-value detail line with a dim label and cyan value.</summary>
     /// <param name="label">The field label.</param>
     /// <param name="value">The field value.</param>
@@ -205,16 +292,13 @@ internal static partial class GitHubActions
     internal static int RunGroup(string title, ProcessStartInfo startInfo, bool reportFailure = true)
     {
         int exitCode;
+        var started = Stopwatch.GetTimestamp();
         using (Group(title))
         {
             exitCode = Process.Run(startInfo).ExitCode;
         }
 
-        if (reportFailure && exitCode != 0)
-        {
-            Error($"{title} failed with exit code {exitCode}.");
-        }
-
+        ReportGroupResult(title, exitCode, Stopwatch.GetElapsedTime(started), reportFailure);
         return exitCode;
     }
 
@@ -264,16 +348,13 @@ internal static partial class GitHubActions
         CancellationToken cancellationToken = default)
     {
         int exitCode;
+        var started = Stopwatch.GetTimestamp();
         using (Group(title))
         {
             exitCode = (await Process.RunAsync(startInfo, cancellationToken).ConfigureAwait(false)).ExitCode;
         }
 
-        if (reportFailure && exitCode != 0)
-        {
-            Error($"{title} failed with exit code {exitCode}.");
-        }
-
+        ReportGroupResult(title, exitCode, Stopwatch.GetElapsedTime(started), reportFailure);
         return exitCode;
     }
 
@@ -374,9 +455,76 @@ internal static partial class GitHubActions
     {
         if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryFile)
         {
-            await File.AppendAllTextAsync(summaryFile, markdown, cancellationToken).ConfigureAwait(false);
+            await File.AppendAllTextAsync(summaryFile, FitSummary(markdown, ExistingLength(summaryFile)), cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>Appends Markdown text to <c>GITHUB_STEP_SUMMARY</c> when set.</summary>
+    /// <param name="markdown">The Markdown content to append.</param>
+    internal static void AppendSummary(string markdown)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryFile)
+        {
+            File.AppendAllText(summaryFile, FitSummary(markdown, ExistingLength(summaryFile)));
+        }
+    }
+
+    /// <summary>Picks the job summary icon for a check that passed or failed.</summary>
+    /// <param name="passed">Whether the check passed.</param>
+    /// <returns><see cref="PassedIcon"/> or <see cref="FailedIcon"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string StatusIcon(bool passed) => passed ? PassedIcon : FailedIcon;
+
+    /// <summary>Builds a Markdown table for a job summary. Cell text is escaped unless its column is listed as raw.</summary>
+    /// <param name="headers">The column titles.</param>
+    /// <param name="rows">The rows; each holds one cell per column.</param>
+    /// <param name="rawColumns">Zero-based columns whose cells are already Markdown, such as links or code spans.</param>
+    /// <returns>The table followed by a blank line, or empty when there are no rows.</returns>
+    internal static string MarkdownTable(ReadOnlySpan<string> headers, IEnumerable<string[]> rows, params ReadOnlySpan<int> rawColumns)
+    {
+        var body = new StringBuilder();
+        foreach (var row in rows)
+        {
+            _ = body.Append('|');
+            for (var column = 0; column < headers.Length; column++)
+            {
+                var cell = column < row.Length ? row[column] : string.Empty;
+                _ = body.Append(' ').Append(rawColumns.Contains(column) ? cell : EscapeMarkdownCell(cell)).Append(" |");
+            }
+
+            _ = body.Append('\n');
+        }
+
+        if (body.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var header = new StringBuilder("|");
+        var divider = new StringBuilder("|");
+        foreach (var title in headers)
+        {
+            _ = header.Append(' ').Append(EscapeMarkdownCell(title)).Append(" |");
+            _ = divider.Append(" --- |");
+        }
+
+        return $"{header}\n{divider}\n{body}\n";
+    }
+
+    /// <summary>Escapes text for one Markdown table cell: no ANSI codes, raw pipes, HTML, code spans or line breaks.</summary>
+    /// <param name="value">The cell text.</param>
+    /// <returns>The escaped cell.</returns>
+    internal static string EscapeMarkdownCell(string? value) =>
+        string.IsNullOrEmpty(value)
+            ? string.Empty
+            : StripAnsi(value)
+                .Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("|", "\\|", StringComparison.Ordinal)
+                .Replace("<", "&lt;", StringComparison.Ordinal)
+                .Replace(">", "&gt;", StringComparison.Ordinal)
+                .Replace("`", "\\`", StringComparison.Ordinal)
+                .ReplaceLineEndings(" ")
+                .Trim();
 
     /// <summary>Formats a single key-value entry for <c>GITHUB_OUTPUT</c> or <c>GITHUB_ENV</c>.</summary>
     /// <param name="name">The variable or output name.</param>
@@ -481,6 +629,59 @@ internal static partial class GitHubActions
         }
 
         return string.Join(',', parts);
+    }
+
+    /// <summary>Writes the tick, caution or cross line that follows a process log group.</summary>
+    /// <param name="title">The log group title.</param>
+    /// <param name="exitCode">The process exit code.</param>
+    /// <param name="elapsed">How long the process ran.</param>
+    /// <param name="reportFailure"><c>true</c> to emit an error annotation on non-zero exit.</param>
+    private static void ReportGroupResult(string title, int exitCode, TimeSpan elapsed, bool reportFailure)
+    {
+        var duration = FormatDuration(elapsed);
+        if (exitCode == 0)
+        {
+            Success($"{title} ({duration})");
+            return;
+        }
+
+        if (!reportFailure)
+        {
+            // The caller decides what a non-zero exit means, such as a retry or an expected result.
+            Caution($"{title} exited with code {exitCode} ({duration})");
+            return;
+        }
+
+        Failure($"{title} failed with exit code {exitCode} ({duration})");
+        Error($"{title} failed with exit code {exitCode}.");
+    }
+
+    /// <summary>Reads the current size of the step summary file.</summary>
+    /// <param name="summaryFile">The summary file path.</param>
+    /// <returns>The size in bytes, or zero when the file does not exist yet.</returns>
+    private static long ExistingLength(string summaryFile) =>
+        new FileInfo(summaryFile) is { Exists: true } info ? info.Length : 0;
+
+    /// <summary>Cuts Markdown that would take the step summary past GitHub's size limit.</summary>
+    /// <param name="markdown">The Markdown to append.</param>
+    /// <param name="existingBytes">The bytes already in the summary file.</param>
+    /// <returns>The Markdown, or a shortened copy that ends with a note.</returns>
+    private static string FitSummary(string markdown, long existingBytes)
+    {
+        const string note = "\n\nThe rest of this summary was cut to fit GitHub's size limit. See the job log.\n";
+        var available = MaxSummaryBytes - existingBytes;
+        if (Encoding.UTF8.GetByteCount(markdown) <= available)
+        {
+            return markdown;
+        }
+
+        var keep = (int)Math.Clamp((available - Encoding.UTF8.GetByteCount(note)) / MaxUtf8BytesPerChar, 0, markdown.Length);
+        if (keep > 0 && char.IsHighSurrogate(markdown[keep - 1]))
+        {
+            keep--;
+        }
+
+        return keep == 0 ? string.Empty : $"{markdown[..keep]}{note}";
     }
 
     /// <summary>Adds an integer property to a workflow command property list when the value is positive.</summary>

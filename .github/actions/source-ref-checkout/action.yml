@@ -1,0 +1,17 @@
+name: Source ref checkout
+description: Switch a full-history checkout to a branch, tag or commit it already fetched. Run it after actions/checkout with fetch-depth 0.
+
+inputs:
+  source-ref:
+    description: 'Branch, tag or commit SHA to switch to. It must be reachable from a branch or tag of the repository.'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # --end-of-options stops a value that starts with a dash from being read as a git option.
+    - name: Switch to the source ref
+      shell: bash
+      env:
+        SOURCE_REF: ${{ inputs.source-ref }}
+      run: git checkout --end-of-options "$SOURCE_REF" --

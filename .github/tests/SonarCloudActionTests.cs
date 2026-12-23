@@ -11,7 +11,7 @@
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Xml.Linq;
+using System.Xml;
 
 namespace ActionsCommon.Tests;
 
@@ -179,9 +179,13 @@ public sealed class SonarCloudActionTests
     private static List<string> ReadClassFilenames(string reportPath)
     {
         List<string> filenames = [];
-        foreach (var element in XDocument.Load(reportPath).Descendants("class"))
+        using var reader = XmlReader.Create(reportPath);
+        while (reader.Read())
         {
-            filenames.Add((string?)element.Attribute("filename") ?? string.Empty);
+            if (reader is { NodeType: XmlNodeType.Element, LocalName: "class" })
+            {
+                filenames.Add(reader.GetAttribute("filename") ?? string.Empty);
+            }
         }
 
         return filenames;
@@ -195,6 +199,9 @@ public sealed class SonarCloudActionTests
 
         /// <summary>Gets the full path of the temporary workspace.</summary>
         internal string Root { get; }
+
+        /// <summary>Gets the settings for writing the XML fixture files.</summary>
+        private static XmlWriterSettings AsyncWriter { get; } = new() { Async = true, Indent = true };
 
         /// <inheritdoc/>
         public void Dispose()
@@ -236,11 +243,16 @@ public sealed class SonarCloudActionTests
         /// <returns>The full path of the list of files.</returns>
         internal async Task<string> WriteProjectAsync(string projectFolder, string[] files, CancellationToken cancellationToken)
         {
-            XNamespace scanner = "http://www.sonarsource.com/msbuild/integration/2015/1";
+            const string scanner = "http://www.sonarsource.com/msbuild/integration/2015/1";
             var output = Path.Combine(Root, "src", ".sonarqube", "out", "0");
             _ = Directory.CreateDirectory(output);
-            var info = new XDocument(new XElement(scanner + "ProjectInfo", new XElement(scanner + "FullPath", Path.Combine(projectFolder, "Sample.csproj"))));
-            await File.WriteAllTextAsync(Path.Combine(output, "ProjectInfo.xml"), info.ToString(), cancellationToken).ConfigureAwait(false);
+            await using (var info = XmlWriter.Create(Path.Combine(output, "ProjectInfo.xml"), AsyncWriter))
+            {
+                await info.WriteStartElementAsync(null, "ProjectInfo", scanner).ConfigureAwait(false);
+                await info.WriteElementStringAsync(null, "FullPath", scanner, Path.Combine(projectFolder, "Sample.csproj")).ConfigureAwait(false);
+                await info.WriteEndElementAsync().ConfigureAwait(false);
+            }
+
             var settings = Path.Combine(Root, "src", ".sonarqube", "conf", "0");
             _ = Directory.CreateDirectory(settings);
             var list = Path.Combine(settings, "FilesToAnalyze.txt");
@@ -258,14 +270,21 @@ public sealed class SonarCloudActionTests
             var directory = Path.Combine(Root, "src", "TestResults", "collected");
             _ = Directory.CreateDirectory(directory);
             var reportPath = Path.Combine(directory, fileName);
-            var classes = new XElement("classes");
+            cancellationToken.ThrowIfCancellationRequested();
+            await using var report = XmlWriter.Create(reportPath, AsyncWriter);
+            await report.WriteStartElementAsync(null, "coverage", null).ConfigureAwait(false);
+            await report.WriteStartElementAsync(null, "packages", null).ConfigureAwait(false);
+            await report.WriteStartElementAsync(null, "package", null).ConfigureAwait(false);
+            await report.WriteStartElementAsync(null, "classes", null).ConfigureAwait(false);
             foreach (var classFile in classFiles)
             {
-                classes.Add(new XElement("class", new XAttribute("name", SampleFolder), new XAttribute("filename", classFile)));
+                await report.WriteStartElementAsync(null, "class", null).ConfigureAwait(false);
+                await report.WriteAttributeStringAsync(null, "name", null, SampleFolder).ConfigureAwait(false);
+                await report.WriteAttributeStringAsync(null, "filename", null, classFile).ConfigureAwait(false);
+                await report.WriteEndElementAsync().ConfigureAwait(false);
             }
 
-            var document = new XDocument(new XElement("coverage", new XElement("packages", new XElement("package", classes))));
-            await File.WriteAllTextAsync(reportPath, document.ToString(), cancellationToken).ConfigureAwait(false);
+            await report.WriteEndDocumentAsync().ConfigureAwait(false);
             return reportPath;
         }
 

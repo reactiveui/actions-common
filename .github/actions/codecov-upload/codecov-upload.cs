@@ -58,7 +58,18 @@ foreach (var report in reports)
     arguments.Add(report);
 }
 
-return await GitHubActions.RunGroupAsync("Upload coverage to Codecov", cliPath, arguments).ConfigureAwait(false);
+var uploadExit = await GitHubActions.RunGroupAsync("Upload coverage to Codecov", cliPath, arguments).ConfigureAwait(false);
+
+var outcome = uploadExit is 0 ? "uploaded" : $"upload failed (exit {uploadExit}) for";
+
+var dashboard = GetEnvironmentVariable("GITHUB_REPOSITORY") is { Length: > 0 } repository
+    ? $"[Open the Codecov dashboard](https://app.codecov.io/gh/{repository}).\n\n"
+    : string.Empty;
+
+await GitHubActions.AppendSummaryAsync(
+    $"### {GitHubActions.StatusIcon(uploadExit is 0)} Codecov: {outcome} {reports.Length} coverage report(s)\n\n{dashboard}").ConfigureAwait(false);
+
+return uploadExit;
 
 /// <summary>Downloads Codecov's standalone CLI and uploads every Cobertura coverage report under a folder.</summary>
 internal static partial class Program

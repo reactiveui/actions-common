@@ -1,0 +1,38 @@
+name: SBOM generate
+description: Write a CycloneDX software bill of materials for each packed NuGet package and store it inside the package.
+
+inputs:
+  src-folder:
+    description: 'Folder that holds the restored projects, relative to the workspace.'
+    required: false
+    default: 'src'
+  packages-folder:
+    description: 'Folder that holds the packed .nupkg files, relative to the workspace.'
+    required: false
+    default: 'packages'
+  output-folder:
+    description: 'Folder the SBOM files are written to, relative to the workspace.'
+    required: false
+    default: 'sbom'
+  embed:
+    description: 'true to store each SBOM inside its package at sbom/bom.cdx.json. Run this before the packages are signed.'
+    required: false
+    default: 'true'
+  release-sbom-name:
+    description: 'Name, without .cdx.json, of one more SBOM that covers every package of the release. An attestation takes one SBOM for all the packages it covers. Empty writes none.'
+    required: false
+    default: 'release'
+
+runs:
+  using: composite
+  steps:
+    - name: Generate the CycloneDX SBOMs
+      shell: bash
+      env:
+        SBOM_SRC_FOLDER: ${{ inputs.src-folder }}
+        SBOM_PACKAGES_FOLDER: ${{ inputs.packages-folder }}
+        SBOM_OUTPUT_FOLDER: ${{ inputs.output-folder }}
+        SBOM_EMBED: ${{ inputs.embed }}
+        SBOM_RELEASE_NAME: ${{ inputs.release-sbom-name }}
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/sbom-generate.cs" -- "$SBOM_SRC_FOLDER" "$SBOM_PACKAGES_FOLDER" "$SBOM_OUTPUT_FOLDER" "$SBOM_EMBED" "$SBOM_RELEASE_NAME"

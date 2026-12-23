@@ -45,11 +45,12 @@ on:
 
 jobs:
   changes:
-    name: changes
+    name: Detect changed projects
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     permissions:
       contents: read # check out the commits to compare
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       code: ${{ steps.changes.outputs.code }}
       macos: ${{ steps.changes.outputs.macos }}
@@ -59,25 +60,26 @@ jobs:
         uses: $/.github/actions/detect-changes
 
   aot-smoke:
-    name: aot-smoke (${{ matrix.rid }})
+    name: Native AOT smoke test (${{ matrix.rid }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     permissions:
       contents: read # check out the code
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         # macOS runs only when detect-changes finds macOS targets in the change.
         include: ${{ fromJSON(needs.changes.outputs.macos == 'true' &&'[{"os":"windows-latest","rid":"win-x64"},{"os":"ubuntu-latest","rid":"linux-x64"},{"os":"macos-latest","rid":"osx-arm64"}]' || '[{"os":"windows-latest","rid":"win-x64"},{"os":"ubuntu-latest","rid":"linux-x64"}]') }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}

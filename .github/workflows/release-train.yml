@@ -115,10 +115,11 @@ concurrency:
 
 jobs:
   plan:
-    name: Plan
+    name: Plan the release order
     permissions:
       contents: read # check out the code
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       depth: ${{ steps.plan.outputs.depth }}
       settings: ${{ steps.plan.outputs.settings }}
@@ -134,12 +135,12 @@ jobs:
       level8: ${{ steps.plan.outputs.level8 }}
       level9: ${{ steps.plan.outputs.level9 }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
@@ -162,7 +163,7 @@ jobs:
 
   # One job per level. A level starts after the level before it succeeds, or also after it fails when onFailure is continue.
   level-0:
-    name: Level 0
+    name: Release dependency level 0
     needs: plan
     if: ${{ !inputs.dryRun }}
     permissions: {}
@@ -176,7 +177,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-1:
-    name: Level 1
+    name: Release dependency level 1
     needs: [plan, level-0]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 1 && (needs.level-0.result == 'success' || (inputs.onFailure == 'continue' && needs.level-0.result == 'failure')) }}
     permissions: {}
@@ -190,7 +191,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-2:
-    name: Level 2
+    name: Release dependency level 2
     needs: [plan, level-1]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 2 && (needs.level-1.result == 'success' || (inputs.onFailure == 'continue' && needs.level-1.result == 'failure')) }}
     permissions: {}
@@ -204,7 +205,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-3:
-    name: Level 3
+    name: Release dependency level 3
     needs: [plan, level-2]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 3 && (needs.level-2.result == 'success' || (inputs.onFailure == 'continue' && needs.level-2.result == 'failure')) }}
     permissions: {}
@@ -218,7 +219,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-4:
-    name: Level 4
+    name: Release dependency level 4
     needs: [plan, level-3]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 4 && (needs.level-3.result == 'success' || (inputs.onFailure == 'continue' && needs.level-3.result == 'failure')) }}
     permissions: {}
@@ -232,7 +233,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-5:
-    name: Level 5
+    name: Release dependency level 5
     needs: [plan, level-4]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 5 && (needs.level-4.result == 'success' || (inputs.onFailure == 'continue' && needs.level-4.result == 'failure')) }}
     permissions: {}
@@ -246,7 +247,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-6:
-    name: Level 6
+    name: Release dependency level 6
     needs: [plan, level-5]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 6 && (needs.level-5.result == 'success' || (inputs.onFailure == 'continue' && needs.level-5.result == 'failure')) }}
     permissions: {}
@@ -260,7 +261,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-7:
-    name: Level 7
+    name: Release dependency level 7
     needs: [plan, level-6]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 7 && (needs.level-6.result == 'success' || (inputs.onFailure == 'continue' && needs.level-6.result == 'failure')) }}
     permissions: {}
@@ -274,7 +275,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-8:
-    name: Level 8
+    name: Release dependency level 8
     needs: [plan, level-7]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 8 && (needs.level-7.result == 'success' || (inputs.onFailure == 'continue' && needs.level-7.result == 'failure')) }}
     permissions: {}
@@ -288,7 +289,7 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   level-9:
-    name: Level 9
+    name: Release dependency level 9
     needs: [plan, level-8]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.depth) > 9 && (needs.level-8.result == 'success' || (inputs.onFailure == 'continue' && needs.level-8.result == 'failure')) }}
     permissions: {}
@@ -302,21 +303,22 @@ jobs:
       RELEASE_TRAIN_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TRAIN_APP_PRIVATE_KEY }}
 
   summary:
-    name: Summary
+    name: Summarise the release train
     needs: [plan, level-0, level-1, level-2, level-3, level-4, level-5, level-6, level-7, level-8, level-9]
     if: ${{ always() && needs.plan.result == 'success' && !inputs.dryRun }}
     permissions: {}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       results: ${{ steps.summary.outputs.results }}
     steps:
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
       # A train cancelled before its first result has nothing to download. The summary then lists every repository as not started.
-      - name: Download results
+      - name: Download the release results
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

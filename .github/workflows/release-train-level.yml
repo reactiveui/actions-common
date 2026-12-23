@@ -45,7 +45,7 @@ jobs:
     env:
       ENTRY: ${{ toJSON(matrix.repository) }}
     steps:
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
@@ -107,7 +107,7 @@ jobs:
           work-folder: ${{ runner.temp }}/train
           result-folder: ${{ runner.temp }}/train-result
 
-      - name: Upload result
+      - name: Upload the release result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

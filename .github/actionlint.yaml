@@ -1,0 +1,9 @@
+# actionlint 1.7.12 is the latest release and does not know two pieces of workflow syntax this repository uses.
+# Remove an entry when a release understands it.
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      # "uses: $/.github/..." refers to an action or workflow in the same repository and commit as the caller.
+      - '"\$/\.github/(actions|workflows)/'
+      # The top-level cache-mode key.
+      - 'unexpected key "cache-mode"'

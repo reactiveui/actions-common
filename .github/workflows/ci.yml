@@ -20,35 +20,35 @@ concurrency:
 jobs:
   # Keep the CodeQL job IDs and categories stable for code scanning merge protection.
   analyze-csharp:
-    name: Build action scripts and analyze C#
+    name: Build, test and analyze the action scripts on Linux
     permissions:
       contents: read # check out the code
       security-events: write # upload the CodeQL results
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
 
       # CodeQL's buildless mode skips the file-based apps under .github, so it traces the script build instead.
-      - name: Initialize CodeQL for C#
+      - name: Start CodeQL tracing for C#
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: csharp
           build-mode: manual
           queries: security-extended
 
-      - name: Build every action script
+      - name: Build every action script with warnings as errors
         uses: $/.github/actions/validate-scripts
 
-      - name: Test GitHub workflow commands and outputs
+      - name: Test the workflow command and job summary helpers
         shell: bash
         run: dotnet run --file .github/tests/GitHubActionsTests.cs -- --no-ansi --progress off
 
@@ -56,41 +56,57 @@ jobs:
         shell: bash
         run: dotnet run --file .github/tests/SonarCloudActionTests.cs -- --no-ansi --progress off
 
+      - name: Test the SBOM action script
+        shell: bash
+        run: dotnet run --file .github/tests/SbomGenerateActionTests.cs -- --no-ansi --progress off
+
       - name: Analyze C# with CodeQL
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: /language:csharp
 
   build-windows:
-    name: Build action scripts on Windows
+    name: Build and test the action scripts on Windows
     runs-on: windows-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/dotnet-environment
-        with:
-          stamp-version: 'false'
-      - uses: $/.github/actions/validate-scripts
-      - name: Test GitHub workflow commands and outputs
-        shell: bash
-        run: dotnet run --file .github/tests/GitHubActionsTests.cs -- --no-ansi --progress off
-
-  analyze-actions:
-    name: Analyze GitHub Actions with CodeQL
+    timeout-minutes: 45
     permissions:
       contents: read # check out the code
-      security-events: write # upload the CodeQL results
-    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Initialize CodeQL for GitHub Actions
+      - name: Set up .NET
+        uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+
+      - name: Build every action script with warnings as errors
+        uses: $/.github/actions/validate-scripts
+
+      - name: Test the workflow command and job summary helpers
+        shell: bash
+        run: dotnet run --file .github/tests/GitHubActionsTests.cs -- --no-ansi --progress off
+
+      - name: Test the SBOM action script
+        shell: bash
+        run: dotnet run --file .github/tests/SbomGenerateActionTests.cs -- --no-ansi --progress off
+
+  analyze-actions:
+    name: Lint, audit and analyze the workflows
+    permissions:
+      contents: read # check out the code
+      security-events: write # upload the CodeQL results
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Start CodeQL for GitHub Actions
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: actions
@@ -101,6 +117,23 @@ jobs:
         with:
           category: /language:actions
 
+      # The lint and the audit run after the CodeQL upload, so a finding here never leaves code scanning without a result.
+      - name: Set up .NET
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+
+      # .github/actionlint.yaml lists the workflow syntax actionlint does not know yet.
+      - name: Lint the workflows with actionlint
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/lint-workflows
+
+      # Findings fail this job. actionlint reads only workflows, so this is also the check that every action.yml parses.
+      - name: Audit the workflows and actions with zizmor
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/audit-workflows
+
   # The branch ruleset requires only this check. It waits for every other job and fails when any of them failed, was
   # cancelled or was skipped, so a new job needs no ruleset change.
   ci-result:
@@ -108,9 +141,10 @@ jobs:
     if: always()
     needs: [analyze-csharp, build-windows, analyze-actions]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require every job
+      - name: Require every job to pass
         uses: $/.github/actions/ci-result
         with:
           needs: ${{ toJSON(needs) }}

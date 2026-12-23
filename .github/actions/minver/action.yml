@@ -59,14 +59,14 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Install (or update) minver-cli global tool
+    - name: Install the MinVer CLI
       if: inputs.version-override == ''
       shell: bash
       # `tool update` installs when missing and upgrades otherwise.
       # The tool stays in a folder of its own, so later steps keep their PATH.
       run: dotnet tool update --tool-path "$RUNNER_TEMP/dotnet-tools" minver-cli
 
-    - name: Compute MinVer version and export MINVER_* + GITHUB_OUTPUT
+    - name: Compute the MinVer version and export it
       id: outputs
       shell: bash
       env:

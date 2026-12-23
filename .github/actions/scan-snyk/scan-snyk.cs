@@ -101,6 +101,7 @@ static async Task<bool> ScanAsync(string mode, string target, string option, str
 
     if (skipReason.Length > 0)
     {
+        GitHubActions.Skipped($"Snyk {title} skipped: {skipReason}");
         await Program.WriteSummaryAsync(title, ($"Skipped: {skipReason}", null), null, showDetails, false, ("⚪ Skipped", commentPath), cancellationToken);
         return false;
     }
@@ -124,6 +125,7 @@ static async Task<bool> ScanAsync(string mode, string target, string option, str
         // The secrets scan echoes nothing, so credential text and source snippets never reach the log.
         var (exitCode, failure) = await Program.RunSnykAsync(workingDirectory, scanArguments, showDetails, cancellationToken);
         var (status, badge, warning) = DescribeScanResult(exitCode);
+        WriteScanResult(title, exitCode, status);
         var (publicationStatus, publicationFailure, uploaded) = await PublishScanAsync(
             mode,
             exitCode,
@@ -181,6 +183,37 @@ static (string Status, string Badge, bool Warning) DescribeScanResult(int exitCo
         Program.NothingToScan => ("Nothing to scan. Snyk found no supported files.", "⚪ Nothing to scan", false),
         _ => ($"Scan or report failed (exit {exitCode}).", "🟠 Scan failed", true),
     };
+
+static void WriteScanResult(string title, int exitCode, string status)
+{
+    var line = $"Snyk {title}: {status}";
+    switch (exitCode)
+    {
+        case Program.NoFindings:
+        {
+            GitHubActions.Success(line);
+            break;
+        }
+
+        case Program.HasFindings:
+        {
+            GitHubActions.Failure(line);
+            break;
+        }
+
+        case Program.NothingToScan:
+        {
+            GitHubActions.Skipped(line);
+            break;
+        }
+
+        default:
+        {
+            GitHubActions.Caution(line);
+            break;
+        }
+    }
+}
 
 static async Task<int> BuildContainerAsync(string workingDirectory, string dockerfile, string context, CancellationToken cancellationToken)
 {
