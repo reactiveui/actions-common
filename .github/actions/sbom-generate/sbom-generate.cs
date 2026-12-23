@@ -379,7 +379,7 @@ internal static partial class Program
                 isProject ? PackedVersion(root, library.Name, version) : version,
                 isProject,
                 library.Sha512 is { Length: > 0 } hash ? Convert.ToHexStringLower(Convert.FromBase64String(hash)) : string.Empty,
-                isProject ? null : FindNuspec(assets.PackageFolders, library.Path, nuspecs));
+                isProject ? null : FindNuspec(assets, library.Path, nuspecs));
         }
 
         var privateOnly = ReadDirectDependencies(assets.PackageSpec, out var direct);
@@ -536,11 +536,11 @@ internal static partial class Program
     }
 
     /// <summary>Reads a restored package's nuspec from the local package folders.</summary>
-    /// <param name="folders">The package folders the restore used.</param>
+    /// <param name="assets">The restore output, which lists the package folders the restore used.</param>
     /// <param name="path">The package's path inside a folder, such as <c>refit/8.0.0</c>.</param>
     /// <param name="nuspecs">The nuspec files already read.</param>
     /// <returns>The metadata, or null when no folder holds a nuspec that NuGet can read.</returns>
-    private static PackageInfo? FindNuspec(IList<LockFileItem> folders, string? path, Dictionary<string, PackageInfo?> nuspecs)
+    private static PackageInfo? FindNuspec(LockFile assets, string? path, Dictionary<string, PackageInfo?> nuspecs)
     {
         if (path is not { Length: > 0 })
         {
@@ -554,7 +554,7 @@ internal static partial class Program
         }
 
         var id = path.AsSpan(0, Math.Max(path.IndexOf('/', StringComparison.Ordinal), 0));
-        foreach (var folder in folders)
+        foreach (var folder in assets.PackageFolders)
         {
             var file = Path.Combine(folder.Path, path, $"{id}.nuspec");
             if (!File.Exists(file))
@@ -810,7 +810,7 @@ internal static partial class Program
     /// <param name="reference">The component the entry belongs to.</param>
     /// <param name="dependsOn">The components it depends on: graph keys, or package URLs when there is no graph.</param>
     /// <param name="graph">The graph that resolves the keys, or null when the entries are package URLs already.</param>
-    private static void WriteDependency(Utf8JsonWriter writer, string reference, IEnumerable<string> dependsOn, Graph? graph)
+    private static void WriteDependency(Utf8JsonWriter writer, string reference, SortedSet<string> dependsOn, Graph? graph)
     {
         writer.WriteStartObject();
         writer.WriteString("ref", reference);

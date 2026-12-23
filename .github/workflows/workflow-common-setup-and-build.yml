@@ -91,11 +91,6 @@ on:
         default: 'macos-latest'
         description: 'Runner label for the macOS build, e.g. "xcode-27" for the image that carries Xcode 27.'
 
-      xcodeVersion:
-        type: string
-        default: ''
-        description: 'Xcode the macOS build selects, as installed on the runner (e.g. "27.2" for /Applications/Xcode_27.2.app). Empty keeps the image default.'
-
       analysisRunner:
         type: string
         default: 'windows-latest'
@@ -274,6 +269,7 @@ jobs:
       contents: read # check out the commits to compare
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
+      macos-runner: ${{ steps.changes.outputs.macos-runner }}
       android: ${{ steps.changes.outputs.android }}
       apple-simulators: ${{ steps.changes.outputs.apple-simulators }}
       # Job conditions cannot read secrets. Pass only whether the scans can run.
@@ -344,7 +340,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(needs.changes.outputs.apple-simulators) }}
-    runs-on: ${{ inputs.macosRunner }}
+    runs-on: ${{ needs.changes.outputs.macos-runner }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -358,7 +354,6 @@ jobs:
         uses: $/.github/actions/dotnet-environment
         with:
           stamp-version: 'false'
-          xcode-version: ${{ inputs.xcodeVersion }}
       - name: Install simulator workload
         if: matrix.platform != 'watchos'
         env:
@@ -759,7 +754,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","{0}"]', inputs.macosRunner) || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","{0}"]', needs.changes.outputs.macos-runner) || '["ubuntu-latest"]') }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -771,7 +766,6 @@ jobs:
         id: environment
         uses: $/.github/actions/dotnet-environment
         with:
-          xcode-version: ${{ inputs.xcodeVersion }}
           dotnet-versions: |
             10.0.x
             ${{ inputs.dotnetVersions }}

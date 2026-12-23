@@ -473,7 +473,7 @@ internal static partial class Program
         output.Add(("depth", depth.ToString(CultureInfo.InvariantCulture)));
         output.Add(("settings", JsonSerializer.Serialize(Settings(catalog), PlanJson.Default.TrainSettings)));
         output.Add(("plan", JsonSerializer.Serialize(plan, PlanJson.Default.ListPlanEntry)));
-        return GitHubActions.SetOutputsAsync(output, CancellationToken.None);
+        return GitHubActions.SetOutputsAsync([.. output], CancellationToken.None);
     }
 
     /// <summary>Builds the settings every level reads.</summary>

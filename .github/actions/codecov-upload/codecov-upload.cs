@@ -58,7 +58,7 @@ foreach (var report in reports)
     arguments.Add(report);
 }
 
-var uploadExit = await GitHubActions.RunGroupAsync("Upload coverage to Codecov", cliPath, arguments).ConfigureAwait(false);
+var uploadExit = await GitHubActions.RunGroupAsync("Upload coverage to Codecov", cliPath, [.. arguments]).ConfigureAwait(false);
 
 var outcome = uploadExit is 0 ? "uploaded" : $"upload failed (exit {uploadExit}) for";
 

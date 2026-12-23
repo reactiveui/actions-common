@@ -189,7 +189,7 @@ internal static partial class Program
     /// <summary>Runs git, echoing its errors and exiting with its exit code when it fails.</summary>
     /// <param name="arguments">The git arguments.</param>
     /// <returns>The standard output.</returns>
-    private static string Git(params IEnumerable<string> arguments)
+    private static string Git(params string[] arguments)
     {
         var result = Process.RunAndCaptureText("git", arguments);
         Console.Error.Write(result.StandardError);

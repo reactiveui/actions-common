@@ -123,7 +123,7 @@ static async Task<bool> ScanAsync(string mode, string target, string option, str
     try
     {
         // The secrets scan echoes nothing, so credential text and source snippets never reach the log.
-        var (exitCode, failure) = await Program.RunSnykAsync(workingDirectory, scanArguments, showDetails, cancellationToken);
+        var (exitCode, failure) = await Program.RunSnykAsync(workingDirectory, [.. scanArguments], showDetails, cancellationToken);
         var (status, badge, warning) = DescribeScanResult(exitCode);
         WriteScanResult(title, exitCode, status);
         var (publicationStatus, publicationFailure, uploaded) = await PublishScanAsync(
@@ -290,7 +290,7 @@ static async Task<(string Status, string? Failure, bool Uploaded)> PublishScanAs
     scanArguments[1] = "monitor";
     scanArguments.Add($"--target-reference={destination.Reference}");
     scanArguments.Add($"--project-name={destination.Repository}");
-    var (monitorExitCode, monitorFailure) = await Program.RunSnykAsync(workingDirectory, scanArguments, true, cancellationToken);
+    var (monitorExitCode, monitorFailure) = await Program.RunSnykAsync(workingDirectory, [.. scanArguments], true, cancellationToken);
     return monitorExitCode is Program.NoFindings ? (Published, null, true) : (PublicationFailed, monitorFailure, false);
 }
 
@@ -374,7 +374,7 @@ internal static partial class Program
     /// <param name="workingDirectory">The checkout or project directory.</param>
     /// <param name="arguments">The separate command arguments.</param>
     /// <returns>The command to start.</returns>
-    internal static ProcessStartInfo Command(string fileName, string workingDirectory, IEnumerable<string> arguments)
+    internal static ProcessStartInfo Command(string fileName, string workingDirectory, string[] arguments)
     {
         var start = new ProcessStartInfo(fileName) { WorkingDirectory = workingDirectory };
         foreach (var argument in arguments)
@@ -393,7 +393,7 @@ internal static partial class Program
     /// <returns>The exit code and the Markdown description of the error, if the command failed.</returns>
     internal static async Task<(int ExitCode, string? Failure)> RunSnykAsync(
         string workingDirectory,
-        IEnumerable<string> arguments,
+        string[] arguments,
         bool echo,
         CancellationToken cancellationToken)
     {

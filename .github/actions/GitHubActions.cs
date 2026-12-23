@@ -8,6 +8,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -281,7 +282,7 @@ internal static partial class GitHubActions
     /// <param name="reportFailure"><c>true</c> to emit an error annotation on non-zero exit.</param>
     /// <returns>The process exit code.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int RunGroup(string title, string fileName, IEnumerable<string> arguments, bool reportFailure = true) =>
+    internal static int RunGroup(string title, string fileName, string[] arguments, bool reportFailure = true) =>
         RunGroup(title, new(fileName, arguments), reportFailure);
 
     /// <summary>Runs a process inside a collapsible log group and optionally emits <c>::error::</c> when it exits non-zero.</summary>
@@ -308,7 +309,7 @@ internal static partial class GitHubActions
     /// <param name="arguments">The command-line arguments.</param>
     /// <returns><c>true</c> when the process exited with 0; otherwise, <c>false</c>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool TryRunGroup(string title, string fileName, IEnumerable<string> arguments) =>
+    internal static bool TryRunGroup(string title, string fileName, string[] arguments) =>
         RunGroup(title, fileName, arguments) == 0;
 
     /// <summary>Runs a process inside a collapsible log group, reporting an error annotation on failure.</summary>
@@ -330,7 +331,7 @@ internal static partial class GitHubActions
     internal static Task<int> RunGroupAsync(
         string title,
         string fileName,
-        IEnumerable<string> arguments,
+        string[] arguments,
         bool reportFailure = true,
         CancellationToken cancellationToken = default) =>
         RunGroupAsync(title, new(fileName, arguments), reportFailure, cancellationToken);
@@ -368,7 +369,7 @@ internal static partial class GitHubActions
     internal static Task<bool> TryRunGroupAsync(
         string title,
         string fileName,
-        IEnumerable<string> arguments,
+        string[] arguments,
         CancellationToken cancellationToken = default) =>
         TryRunGroupAsync(title, new(fileName, arguments), cancellationToken);
 
@@ -400,7 +401,7 @@ internal static partial class GitHubActions
     /// <param name="cancellationToken">Cancels the file write.</param>
     /// <returns>A task representing the asynchronous write.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static Task SetOutputsAsync(IEnumerable<(string Name, string Value)> outputs, CancellationToken cancellationToken = default) =>
+    internal static Task SetOutputsAsync((string Name, string Value)[] outputs, CancellationToken cancellationToken = default) =>
         AppendKeyValuesAsync("GITHUB_OUTPUT", outputs, cancellationToken);
 
     /// <summary>Exports an environment variable to <c>GITHUB_ENV</c> for subsequent steps in the job.</summary>
@@ -420,7 +421,7 @@ internal static partial class GitHubActions
     /// <param name="cancellationToken">Cancels the file write.</param>
     /// <returns>A task representing the asynchronous write.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static Task ExportVariablesAsync(IEnumerable<(string Name, string Value)> variables, CancellationToken cancellationToken = default) =>
+    internal static Task ExportVariablesAsync((string Name, string Value)[] variables, CancellationToken cancellationToken = default) =>
         AppendKeyValuesAsync("GITHUB_ENV", variables, cancellationToken);
 
     /// <summary>Appends a directory to <c>GITHUB_PATH</c> for subsequent steps in the job.</summary>
@@ -480,7 +481,17 @@ internal static partial class GitHubActions
     /// <param name="rows">The rows; each holds one cell per column.</param>
     /// <param name="rawColumns">Zero-based columns whose cells are already Markdown, such as links or code spans.</param>
     /// <returns>The table followed by a blank line, or empty when there are no rows.</returns>
-    internal static string MarkdownTable(ReadOnlySpan<string> headers, IEnumerable<string[]> rows, params ReadOnlySpan<int> rawColumns)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string MarkdownTable(ReadOnlySpan<string> headers, List<string[]> rows, params ReadOnlySpan<int> rawColumns) =>
+        MarkdownTable(headers, CollectionsMarshal.AsSpan(rows), rawColumns);
+
+    /// <summary>Builds a Markdown table for a job summary. Cell text is escaped unless its column is listed as raw.</summary>
+    /// <param name="headers">The column titles.</param>
+    /// <param name="rows">The rows; each holds one cell per column.</param>
+    /// <param name="rawColumns">Zero-based columns whose cells are already Markdown, such as links or code spans.</param>
+    /// <returns>The table followed by a blank line, or empty when there are no rows.</returns>
+    [OverloadResolutionPriority(1)]
+    internal static string MarkdownTable(ReadOnlySpan<string> headers, ReadOnlySpan<string[]> rows, params ReadOnlySpan<int> rawColumns)
     {
         var body = new StringBuilder();
         foreach (var row in rows)
@@ -743,7 +754,7 @@ internal static partial class GitHubActions
     /// <returns>A task representing the asynchronous write.</returns>
     private static async Task AppendKeyValuesAsync(
         string variableName,
-        IEnumerable<(string Name, string Value)> entries,
+        (string Name, string Value)[] entries,
         CancellationToken cancellationToken)
     {
         if (Environment.GetEnvironmentVariable(variableName) is not { Length: > 0 } filePath)

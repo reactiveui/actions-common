@@ -309,11 +309,11 @@ internal static partial class Program
     private static (string BaseSolution, Dictionary<string, string> Projects) ListProjects(string solutionPath)
     {
         // A solution filter lists its projects relative to its base solution, so match against that solution.
-        IReadOnlyList<string>? filtered = null;
+        List<string>? filtered = null;
         if (solutionPath.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase))
         {
             var filter = JsonSerializer.Deserialize(File.ReadAllBytes(solutionPath), SolutionFilterContext.Default.SolutionFilter)!;
-            filtered = filter.Solution.Projects;
+            filtered = [.. filter.Solution.Projects];
             solutionPath = Path.Combine(Path.GetDirectoryName(solutionPath) ?? string.Empty, filter.Solution.Path);
         }
 

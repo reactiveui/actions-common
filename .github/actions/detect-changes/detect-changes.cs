@@ -4,6 +4,9 @@
 #:package Microsoft.Build
 #:package Microsoft.Extensions.FileSystemGlobbing
 #:include ../GitHubActions.cs
+#:include ../AppleWorkloads.cs
+#:include MacOsRunnerSelection.cs
+#:include MacOsRunnerNotFoundException.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -77,8 +80,16 @@ internal static partial class Program
         Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE")!);
         GitHubActions.Step($"Detecting repository changes for event '{eventName}'...");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
-        await DetectAndReportAsync(eventName, before, detectMacOs, detectAnalysisRunner, timeout.Token).ConfigureAwait(false);
-        return 0;
+        try
+        {
+            await DetectAndReportAsync(eventName, before, detectMacOs, detectAnalysisRunner, timeout.Token).ConfigureAwait(false);
+            return 0;
+        }
+        catch (MacOsRunnerNotFoundException exception)
+        {
+            GitHubActions.Error(exception.Message, title: "macOS runner");
+            return 1;
+        }
     }
 
     /// <summary>Writes the change categories for the requested comparison.</summary>
@@ -103,6 +114,7 @@ internal static partial class Program
         }
 
         var (macOs, simulators) = await SelectAppleJobsAsync(files, baseline, detectMacOs, cancellationToken).ConfigureAwait(false);
+        var macOsRunner = await MacOsRunnerAsync(macOs, simulators, cancellationToken).ConfigureAwait(false);
         var android = await AffectsDeviceAsync("DETECT_ANDROID", files, baseline, HasAndroidTarget, HasAndroidName, cancellationToken).ConfigureAwait(false);
         var analysisRunner = detectAnalysisRunner && code
             ? await DetectAnalysisRunnerAsync(cancellationToken).ConfigureAwait(false)
@@ -119,6 +131,7 @@ internal static partial class Program
             ["Code outside .github changed", YesNo(code)],
             ["Workflows or actions changed", YesNo(workflows)],
             ["macOS build needed", YesNo(macOs)],
+            ["macOS runner", macOsRunner.Length == 0 ? "(not needed)" : macOsRunner],
             ["Android device tests needed", YesNo(android)],
             ["Apple simulator tests needed", Simulators(simulators)],
             ["Analysis runner", runnerDisplay],
@@ -129,12 +142,21 @@ internal static partial class Program
                 ("code", Format(code)),
                 ("workflows", Format(workflows)),
                 (MacOs, Format(macOs)),
+                ("macos-runner", macOsRunner),
                 (Android, Format(android)),
                 ("apple-simulators", simulators),
                 ("analysis-runner", analysisRunner),
             ],
             cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Chooses the macOS runner only when a macOS job will run, because the choice needs a network request.</summary>
+    /// <param name="macOs">Whether the macOS build runs.</param>
+    /// <param name="simulators">The JSON array of simulator platforms to test.</param>
+    /// <param name="cancellationToken">Cancels file reads and requests.</param>
+    /// <returns>The runner label, or empty when no macOS job runs.</returns>
+    private static Task<string> MacOsRunnerAsync(bool macOs, string simulators, CancellationToken cancellationToken) =>
+        macOs || simulators != "[]" ? MacOsRunnerSelection.SelectAsync(cancellationToken) : Task.FromResult(string.Empty);
 
     /// <summary>Finds the commit that precedes the changes under test.</summary>
     /// <param name="eventName">The event that started the workflow.</param>
@@ -203,7 +225,7 @@ internal static partial class Program
     /// <summary>Finds changed paths that can affect projects outside their local source directory.</summary>
     /// <param name="files">The changed paths.</param>
     /// <returns>The changed build configuration paths.</returns>
-    private static IEnumerable<FilePatternMatch> SharedBuildFiles(string[] files)
+    private static List<FilePatternMatch> SharedBuildFiles(string[] files)
     {
         Matcher matcher = new(StringComparison.OrdinalIgnoreCase);
         matcher.AddIncludePatterns(
@@ -212,7 +234,7 @@ internal static partial class Program
                 "**/global.json", "**/NuGet.Config", "**/testconfig.json", "**/.editorconfig",
                 "**/*.sln", "**/*.slnx", "**/*.slnf", ".github/workflows/**",
             ]);
-        return matcher.Match(files).Files;
+        return [.. matcher.Match(files).Files];
     }
 
     /// <summary>Checks each affected project's own name before reading any MSBuild declarations.</summary>
@@ -236,7 +258,7 @@ internal static partial class Program
     /// <summary>Recognizes Mac-specific paths and native build inputs.</summary>
     /// <param name="paths">The paths to match.</param>
     /// <returns>Whether a path names a Mac-specific project or native input.</returns>
-    private static bool HasMacOsPaths(IEnumerable<string> paths)
+    private static bool HasMacOsPaths(string[] paths)
     {
         Matcher matcher = new(StringComparison.OrdinalIgnoreCase);
         matcher.AddIncludePatterns(["**/*.entitlements", "**/*.xcodeproj/**", "**/*.xcworkspace/**"]);
@@ -269,7 +291,7 @@ internal static partial class Program
 
         var candidates = CandidateProjects(tree, files);
         if ((rules.Name is { } name && HasPlatformProject(candidates, name))
-            || (rules.Paths is { } paths && (paths(files ?? tree) || paths(candidates))))
+            || (rules.Paths is { } paths && (paths(files ?? tree) || paths([.. candidates]))))
         {
             return true;
         }
@@ -900,5 +922,5 @@ internal static partial class Program
         Func<string, bool> Target,
         Func<string, bool> Dependency,
         Func<string, bool>? Name,
-        Func<IEnumerable<string>, bool>? Paths);
+        Func<string[], bool>? Paths);
 }

@@ -34,6 +34,9 @@ outputs:
   macos:
     description: "'true' when affected projects use Apple targets or packages."
     value: ${{ steps.detect.outputs.macos }}
+  macos-runner:
+    description: The runner label for macOS builds and Apple simulator tests.
+    value: ${{ steps.detect.outputs.macos-runner }}
   android:
     description: "'true' when an affected project has an Android name, package ID or target."
     value: ${{ steps.detect.outputs.android }}
@@ -71,5 +74,7 @@ runs:
         DETECT_TVOS: ${{ inputs.detect-tvos }}
         DETECT_WATCHOS: ${{ inputs.detect-watchos }}
         DETECT_ANALYSIS_RUNNER: ${{ inputs.detect-analysis-runner }}
+        # Reads GitHub's public list of macOS runner images to choose the macOS runner.
+        GH_TOKEN: ${{ github.token }}
       working-directory: ${{ runner.temp }}
       run: dotnet run --file "$GITHUB_ACTION_PATH/detect-changes.cs" -- "$EVENT_NAME" "$BEFORE" "$DETECT_MACOS" "$DETECT_ANALYSIS_RUNNER"
