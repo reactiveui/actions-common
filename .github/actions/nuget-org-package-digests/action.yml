@@ -1,0 +1,35 @@
+name: nuget.org package digests
+description: Wait for nuget.org to serve each pushed package, check its content is the pushed content and record its SHA-256 for attestation.
+
+inputs:
+  packages-folder:
+    description: 'Folder that holds the pushed .nupkg files, relative to the workspace.'
+    required: false
+    default: 'signed'
+  timeout-minutes:
+    description: 'Minutes nuget.org may take to serve the packages. Packages it does not serve in time are skipped with a warning.'
+    required: false
+    default: '15'
+
+outputs:
+  count:
+    description: 'Number of nuget.org copies whose content matched and whose digest was recorded.'
+    value: ${{ steps.digests.outputs.count }}
+  checksums:
+    description: 'Path of the checksums file with one "sha256  file name" line for each nuget.org copy.'
+    value: ${{ steps.digests.outputs.checksums }}
+  release-sbom:
+    description: 'Path of the release SBOM in the packages folder, or empty when there is none.'
+    value: ${{ steps.digests.outputs.release-sbom }}
+
+runs:
+  using: composite
+  steps:
+    - name: Find the nuget.org copies of the packages
+      id: digests
+      shell: bash
+      env:
+        NUGET_ORG_PACKAGES_FOLDER: ${{ inputs.packages-folder }}
+        NUGET_ORG_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/nuget-org-package-digests.cs" -- "$NUGET_ORG_PACKAGES_FOLDER" "$NUGET_ORG_TIMEOUT_MINUTES"

@@ -4,7 +4,7 @@ description: Compile every action script with its shared sources and fail on com
 runs:
   using: composite
   steps:
-    - name: Build scripts
+    - name: Build every action script
       shell: bash
       working-directory: ${{ runner.temp }}
       run: dotnet run --file "$GITHUB_ACTION_PATH/validate-scripts.cs" -- build

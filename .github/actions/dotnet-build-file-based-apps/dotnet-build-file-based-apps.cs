@@ -34,15 +34,20 @@ GitHubActions.Step($"Building {files.Count} file-based app(s) ({configuration}).
 
 List<string> failed = [];
 
+List<string[]> rows = [];
+
 foreach (var file in files)
 {
     var relative = GitHubActions.NormalizeFilePath(Path.GetRelativePath(root, file), root);
-    int exitCode;
-    using (GitHubActions.Group(relative))
-    {
-        exitCode = Process.Run("dotnet", ["build", file, "--configuration", configuration, .. Program.SonarQubeSwitch(sonarQubeTempPath)]).ExitCode;
-    }
 
+    // RunGroup writes the tick or cross line. The error annotation below names the file instead.
+    var started = Stopwatch.GetTimestamp();
+    var exitCode = GitHubActions.RunGroup(
+        $"Build {relative}",
+        "dotnet",
+        ["build", file, "--configuration", configuration, .. Program.SonarQubeSwitch(sonarQubeTempPath)],
+        reportFailure: false);
+    rows.Add([GitHubActions.StatusIcon(exitCode == 0), relative, GitHubActions.FormatDuration(Stopwatch.GetElapsedTime(started))]);
     if (exitCode != 0)
     {
         failed.Add(relative);
@@ -54,15 +59,14 @@ foreach (var relative in failed)
     GitHubActions.Error($"{relative} does not build", file: relative);
 }
 
-if (failed.Count == 0)
-{
-    GitHubActions.Success($"Built {files.Count} of {files.Count} file-based apps.");
-    return 0;
-}
+var built = $"Built {files.Count - failed.Count} of {files.Count} file-based apps";
 
-GitHubActions.Info($"Built {files.Count - failed.Count} of {files.Count} file-based apps ({failed.Count} failed).");
+GitHubActions.AppendSummary(
+    $"### {GitHubActions.StatusIcon(failed.Count == 0)} {built} ({configuration})\n\n{GitHubActions.MarkdownTable(["Result", "App", "Time"], rows, 0)}");
 
-return 1;
+GitHubActions.Outcome(failed.Count == 0, failed.Count == 0 ? $"{built}." : $"{built} ({failed.Count} failed).");
+
+return failed.Count == 0 ? 0 : 1;
 
 /// <summary>Builds every C# file-based app that matches a set of globs.</summary>
 internal static partial class Program

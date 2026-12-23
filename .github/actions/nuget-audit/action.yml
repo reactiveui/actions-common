@@ -1,0 +1,34 @@
+name: NuGet audit
+description: List the restored NuGet packages that have a known vulnerability or are deprecated, write them to the job summary, and fail at a chosen severity.
+
+inputs:
+  src-folder:
+    description: 'Folder containing the solution'
+    required: false
+    default: 'src'
+  solution-file:
+    description: 'Solution or project file relative to src-folder. Empty lets dotnet find the solution.'
+    required: false
+    default: ''
+  fail-level:
+    description: 'Lowest vulnerability severity that fails the step: low, moderate, high or critical. "none" reports without failing.'
+    required: false
+    default: 'high'
+
+outputs:
+  findings:
+    description: "'true' when a package has a vulnerability at or above fail-level. Empty otherwise."
+    value: ${{ steps.audit.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - name: List vulnerable and deprecated NuGet packages
+      id: audit
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        SRC_FOLDER: ${{ inputs.src-folder }}
+        SOLUTION_FILE: ${{ inputs.solution-file }}
+        FAIL_LEVEL: ${{ inputs.fail-level }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/nuget-audit.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$FAIL_LEVEL"

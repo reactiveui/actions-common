@@ -8,10 +8,12 @@
 #:package Microsoft.Extensions.FileSystemGlobbing
 
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
+using System.Xml;
 using ActionsCommon;
 using Microsoft.Extensions.FileSystemGlobbing;
 using static System.Environment;
@@ -32,6 +34,18 @@ internal static partial class Program
 
     /// <summary>The attribute holding a project's path in a .slnx file.</summary>
     private const string ProjectPathAttribute = "Path";
+
+    /// <summary>The most coverage reports listed in the job summary.</summary>
+    private const int MaxCoverageRows = 40;
+
+    /// <summary>The most assembly names shown for one coverage report.</summary>
+    private const int MaxAssembliesShown = 4;
+
+    /// <summary>Turns a fraction into a percentage.</summary>
+    private const double Percent = 100.0;
+
+    /// <summary>Finds coverage reports in the solution folder and below, hidden folders included.</summary>
+    private static readonly EnumerationOptions CoverageSearch = new() { RecurseSubdirectories = true, AttributesToSkip = 0 };
 
     /// <summary>Finds solution files in the solution folder, hidden ones included.</summary>
     private static readonly EnumerationOptions SolutionSearch = new() { AttributesToSkip = 0 };
@@ -89,7 +103,130 @@ internal static partial class Program
             start.ArgumentList.Add(argument);
         }
 
-        return GitHubActions.RunGroup($"Run tests in {srcFolder} ({configuration})", start);
+        var startedAt = TimeProvider.System.GetUtcNow().UtcDateTime;
+        var started = Stopwatch.GetTimestamp();
+        var exitCode = GitHubActions.RunGroup($"Run tests in {srcFolder} ({configuration})", start);
+        WriteSummary(folder, $"{srcFolder} ({configuration})", exitCode, Stopwatch.GetElapsedTime(started), startedAt);
+        return exitCode;
+    }
+
+    /// <summary>Writes the test result and the coverage of each report from this run to the log and the job summary.</summary>
+    /// <param name="folder">The solution folder the reports are under.</param>
+    /// <param name="scope">The tested folder and configuration.</param>
+    /// <param name="exitCode">The exit code of dotnet test.</param>
+    /// <param name="elapsed">How long the tests ran.</param>
+    /// <param name="startedAt">When the tests started, to leave out reports from earlier runs.</param>
+    private static void WriteSummary(string folder, string scope, int exitCode, TimeSpan elapsed, DateTime startedAt)
+    {
+        var reports = Directory.GetFiles(folder, "*.cobertura.xml", CoverageSearch);
+        Array.Sort(reports, StringComparer.Ordinal);
+        List<string[]> rows = [];
+        foreach (var report in reports)
+        {
+            if (File.GetLastWriteTimeUtc(report) < startedAt || ReadCoverage(report) is not { } coverage)
+            {
+                continue;
+            }
+
+            var (assemblies, lines, branches) = coverage;
+            GitHubActions.Info($"Coverage of {assemblies}: lines {lines}, branches {branches}");
+            rows.Add([assemblies, lines, branches]);
+        }
+
+        var runner = $"{GetEnvironmentVariable("RUNNER_OS")} {GetEnvironmentVariable("RUNNER_ARCH")}".Trim();
+        var where = runner.Length == 0 ? string.Empty : $" on {runner}";
+        var summary = new StringBuilder(
+            $"### {GitHubActions.StatusIcon(exitCode is 0)} Tests: {GitHubActions.EscapeMarkdownCell(scope)}{where} in {GitHubActions.FormatDuration(elapsed)}\n\n");
+        if (exitCode is not 0)
+        {
+            _ = summary.Append(CultureInfo.InvariantCulture, $"`dotnet test` exited with code {exitCode}. The job log and the test report list the failures.\n\n");
+        }
+
+        if (rows.Count > MaxCoverageRows)
+        {
+            _ = summary.Append(CultureInfo.InvariantCulture, $"Showing {MaxCoverageRows} of {rows.Count} coverage reports.\n\n");
+            rows.RemoveRange(MaxCoverageRows, rows.Count - MaxCoverageRows);
+        }
+
+        GitHubActions.AppendSummary(summary.Append(GitHubActions.MarkdownTable(["Assemblies in the coverage report", "Lines", "Branches"], rows)).ToString());
+    }
+
+    /// <summary>Reads the covered assemblies and the line and branch coverage of a Cobertura report.</summary>
+    /// <param name="report">The report path.</param>
+    /// <returns>The assembly names and the formatted coverage, or null when the file is not a Cobertura report.</returns>
+    private static (string Assemblies, string Lines, string Branches)? ReadCoverage(string report)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(report, new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null });
+            if (reader.MoveToContent() is not XmlNodeType.Element || reader.LocalName is not "coverage")
+            {
+                return null;
+            }
+
+            var lines = FormatCoverage(reader, "line-rate", "lines-covered", "lines-valid");
+            var branches = FormatCoverage(reader, "branch-rate", "branches-covered", "branches-valid");
+
+            // Tests share one results folder, so the assemblies a report covers are what tells the reports apart.
+            List<string> assemblies = [];
+            var more = reader.Read();
+            while (more)
+            {
+                if (reader.NodeType is not XmlNodeType.Element || reader.LocalName is not "package")
+                {
+                    more = reader.Read();
+                    continue;
+                }
+
+                assemblies.Add(reader.GetAttribute("name") ?? string.Empty);
+
+                // Skip leaves the reader on the node after the package, which can be the next package.
+                reader.Skip();
+                more = !reader.EOF;
+            }
+
+            return (DescribeAssemblies(assemblies), lines, branches);
+        }
+        catch (Exception exception) when (exception is XmlException or IOException or UnauthorizedAccessException)
+        {
+            GitHubActions.Caution($"Could not read the coverage report {report}: {exception.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Lists the first assemblies of a report and counts the rest.</summary>
+    /// <param name="assemblies">The assembly names in report order.</param>
+    /// <returns>The short list.</returns>
+    private static string DescribeAssemblies(List<string> assemblies)
+    {
+        if (assemblies.Count is 0)
+        {
+            return "(no assemblies)";
+        }
+
+        var shown = string.Join(", ", assemblies[..Math.Min(assemblies.Count, MaxAssembliesShown)]);
+        return assemblies.Count > MaxAssembliesShown ? $"{shown} and {assemblies.Count - MaxAssembliesShown} more" : shown;
+    }
+
+    /// <summary>Formats one coverage measure as a percentage with its counts when the report has them.</summary>
+    /// <param name="reader">The reader positioned on the coverage element.</param>
+    /// <param name="rate">The attribute holding the covered fraction.</param>
+    /// <param name="covered">The attribute holding the covered count.</param>
+    /// <param name="valid">The attribute holding the total count.</param>
+    /// <returns>The coverage text, or a dash when the report does not hold the measure.</returns>
+    private static string FormatCoverage(XmlReader reader, string rate, string covered, string valid)
+    {
+        if (long.TryParse(reader.GetAttribute(covered), NumberStyles.None, CultureInfo.InvariantCulture, out var coveredCount)
+            && long.TryParse(reader.GetAttribute(valid), NumberStyles.None, CultureInfo.InvariantCulture, out var validCount))
+        {
+            return validCount is 0
+                ? "-"
+                : string.Create(CultureInfo.InvariantCulture, $"{Percent * coveredCount / validCount:0.0}% ({coveredCount:N0} of {validCount:N0})");
+        }
+
+        return double.TryParse(reader.GetAttribute(rate), NumberStyles.Float, CultureInfo.InvariantCulture, out var fraction)
+            ? string.Create(CultureInfo.InvariantCulture, $"{Percent * fraction:0.0}%")
+            : "-";
     }
 
     /// <summary>Chooses the optional test run arguments.</summary>
@@ -197,9 +334,10 @@ internal static partial class Program
         List<string> projects = [];
         if (solutionPath.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var project in XDocument.Load(solutionPath).Descendants("Project"))
+            using var reader = XmlReader.Create(solutionPath, new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            while (reader.Read())
             {
-                if ((string?)project.Attribute(ProjectPathAttribute) is { } path)
+                if (reader is { NodeType: XmlNodeType.Element, LocalName: "Project" } && reader.GetAttribute(ProjectPathAttribute) is { } path)
                 {
                     projects.Add(path);
                 }

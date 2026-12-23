@@ -12,11 +12,12 @@ permissions: {}
 
 jobs:
   comment:
-    name: Update Snyk comment
+    name: Update the Snyk pull request comment
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ inputs.runsOn }}
+    timeout-minutes: 15
     permissions:
       pull-requests: write # post or edit the summary comment
     concurrency:
@@ -31,7 +32,7 @@ jobs:
           pattern: snyk-pr-report-*
           path: ${{ runner.temp }}/snyk-pr-comments
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         id: environment
         if: steps.reports.outcome == 'success'
         continue-on-error: true

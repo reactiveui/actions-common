@@ -1,0 +1,31 @@
+name: Audit workflows
+description: Download zizmor, check it against the SHA-256 GitHub records for the release, audit the workflows and actions in the checkout, and write the findings as annotations and a job summary.
+
+inputs:
+  version:
+    description: 'zizmor version to download.'
+    required: false
+    # renovate: datasource=github-releases depName=zizmorcore/zizmor
+    default: '1.33.1'
+  fail-on-findings:
+    description: 'Fail the step when zizmor has findings. Set false to report them as warnings.'
+    required: false
+    default: 'true'
+  sarif-file:
+    description: 'Path, relative to the checkout, to save the SARIF report for code scanning. Empty saves none.'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Audit workflows and actions with zizmor
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        ZIZMOR_VERSION: ${{ inputs.version }}
+        ZIZMOR_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        ZIZMOR_SARIF_FILE: ${{ inputs.sarif-file }}
+        # zizmor checks the actions a workflow uses against GitHub, and the release lookup uses the same token.
+        GH_TOKEN: ${{ github.token }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/audit-workflows.cs" -- "$ZIZMOR_VERSION" "$ZIZMOR_FAIL_ON_FINDINGS" "$ZIZMOR_SARIF_FILE"

@@ -64,7 +64,7 @@ runs:
         XCODE_VERSION: ${{ inputs.xcode-version }}
       run: sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
 
-    - name: Setup .NET SDK
+    - name: Install the .NET SDK
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
       with:
         skip-lts-prepass: true
@@ -91,7 +91,7 @@ runs:
         Add-MpPreference -ErrorAction Continue -ExclusionPath $env:GITHUB_WORKSPACE, $env:DOTNET_ROOT, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE '.nuget')
         Add-MpPreference -ErrorAction Continue -ExclusionProcess dotnet.exe, MSBuild.exe, VBCSCompiler.exe
 
-    - name: Restore .NET Workloads
+    - name: Restore .NET workloads
       if: inputs.install-workloads == 'true'
       shell: bash
       env:

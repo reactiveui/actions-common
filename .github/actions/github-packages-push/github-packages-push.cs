@@ -22,17 +22,26 @@ var apiKey = GetEnvironmentVariable("GITHUB_TOKEN") ?? string.Empty;
 
 Array.Sort(packages, StringComparer.Ordinal);
 
+var exitCode = 0;
+
+List<string[]> rows = [];
+
 foreach (var package in packages)
 {
-    var exitCode = GitHubActions.RunGroup(
+    exitCode = GitHubActions.RunGroup(
         $"Publish {Path.GetFileName(package)}",
         "dotnet",
         ["nuget", "push", package, "--source", source, "--api-key", apiKey,
             "--skip-duplicate"]);
+    rows.Add([GitHubActions.StatusIcon(exitCode is 0), Path.GetFileName(package)]);
     if (exitCode is not 0)
     {
-        return exitCode;
+        break;
     }
 }
 
-return 0;
+var result = exitCode is 0 ? $"Pushed {packages.Length} package(s) to GitHub Packages" : $"A push to GitHub Packages failed ({rows.Count} of {packages.Length} attempted)";
+
+GitHubActions.AppendSummary($"### {GitHubActions.StatusIcon(exitCode is 0)} {result}\n\n{GitHubActions.MarkdownTable(["Push", "Package"], rows, 0)}");
+
+return exitCode;

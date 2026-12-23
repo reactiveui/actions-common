@@ -36,6 +36,9 @@ public sealed class GitHubActionsTests
     /// <summary>Sample end column for range annotation tests.</summary>
     private const int RangeEndColumn = 20;
 
+    /// <summary>The summary table column that holds ready-made Markdown links.</summary>
+    private const int LinkColumn = 2;
+
     /// <summary>Sample log text written inside collapsible groups.</summary>
     private const string GroupBody = "Restoring...";
 
@@ -223,6 +226,98 @@ public sealed class GitHubActionsTests
         }
     }
 
+    /// <summary>Verifies the cross, caution and skipped status lines with and without colour.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OutcomeLinesUseTickCrossCautionAndSkippedMarkers()
+    {
+        const string built = "Built";
+        const string broke = "Broke";
+
+        await using var colored = new StringWriter();
+        GitHubActions.Outcome(passed: true, built, colored, useColor: true);
+        GitHubActions.Outcome(passed: false, broke, colored, useColor: true);
+        GitHubActions.Caution("Slow", colored, useColor: true);
+        GitHubActions.Skipped("No Dockerfile", colored, useColor: true);
+
+        await using var plain = new StringWriter();
+        GitHubActions.Outcome(passed: true, built, plain, useColor: false);
+        GitHubActions.Failure("\e[31mBroke\e[0m\nAgain", plain, useColor: false);
+        GitHubActions.Caution("Slow", plain, useColor: false);
+        GitHubActions.Skipped("No Dockerfile", plain, useColor: false);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(colored.ToString().ReplaceLineEndings("\n"))
+                .IsEqualTo("\e[32m✔\e[0m Built\n\e[31m✖\e[0m Broke\n\e[33m⚠\e[0m Slow\n\e[90m○ No Dockerfile\e[0m\n");
+            await Assert.That(plain.ToString().ReplaceLineEndings("\n")).IsEqualTo("✔ Built\n✖ Broke\n✖ Again\n⚠ Slow\n○ No Dockerfile\n");
+        }
+    }
+
+    /// <summary>Verifies that durations read as tenths of a second, whole seconds, then minutes and seconds.</summary>
+    /// <param name="seconds">The elapsed seconds.</param>
+    /// <param name="expected">The formatted duration.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(0.04, "0.0s")]
+    [Arguments(4.25, "4.3s")]
+    [Arguments(37.4, "37s")]
+    [Arguments(59.6, "1m 00s")]
+    [Arguments(185.0, "3m 05s")]
+    [Arguments(3725.0, "62m 05s")]
+    public async Task FormatDurationPicksTheShortestReadableUnit(double seconds, string expected) =>
+        await Assert.That(GitHubActions.FormatDuration(TimeSpan.FromSeconds(seconds))).IsEqualTo(expected);
+
+    /// <summary>Verifies that summary tables escape cell text, keep raw columns and pad short rows.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task MarkdownTableEscapesCellsAndKeepsRawColumns()
+    {
+        string[][] rows =
+        [
+            [GitHubActions.PassedIcon, "a|b <c>\r\nnext `code`", "[log](https://example.org/1)"],
+            [GitHubActions.StatusIcon(passed: false), @"src\App.cs"],
+        ];
+        var table = GitHubActions.MarkdownTable(["Result", "Name", "Link"], rows, LinkColumn);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(table).IsEqualTo(
+                "| Result | Name | Link |\n| --- | --- | --- |\n"
+                + "| ✅ | a\\|b &lt;c&gt; next \\`code\\` | [log](https://example.org/1) |\n"
+                + "| ❌ | src\\\\App.cs |  |\n\n");
+            await Assert.That(GitHubActions.MarkdownTable(["Result"], [])).IsEqualTo(string.Empty);
+            await Assert.That(GitHubActions.EscapeMarkdownCell("\e[32mgreen\e[0m ")).IsEqualTo("green");
+        }
+    }
+
+    /// <summary>Verifies that a summary that would pass GitHub's size limit is cut and says so.</summary>
+    /// <param name="cancellationToken">Cancels file operations.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [NotInParallel("GitHubActionEnvironmentFiles")]
+    [TestExecutor<GitHubEnvironmentFileExecutor>]
+    public async Task AppendSummaryCutsContentPastTheSizeLimit(CancellationToken cancellationToken)
+    {
+        const int oversized = 1_100_000;
+        const int limit = 1_024_000;
+        var summaryFile = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY")!;
+
+        AppendSummaryFromSynchronousCode("### Heading\n\n");
+        await GitHubActions.AppendSummaryAsync(new('é', oversized), cancellationToken).ConfigureAwait(false);
+        var afterCut = new FileInfo(summaryFile).Length;
+        AppendSummaryFromSynchronousCode("more");
+
+        var content = await File.ReadAllTextAsync(summaryFile, cancellationToken).ConfigureAwait(false);
+        using (Assert.Multiple())
+        {
+            await Assert.That(content).StartsWith("### Heading\n\néé");
+            await Assert.That(content).Contains("was cut to fit GitHub's size limit");
+            await Assert.That(afterCut).IsLessThanOrEqualTo(limit);
+            await Assert.That(new FileInfo(summaryFile).Length).IsLessThanOrEqualTo(limit);
+        }
+    }
+
     /// <summary>Verifies single-line and heredoc-delimited formatting for <c>GITHUB_OUTPUT</c> and <c>GITHUB_ENV</c> entries.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -269,6 +364,10 @@ public sealed class GitHubActionsTests
             await Assert.That(summaryContent).IsEqualTo("### Summary\n\nAll good.\n");
         }
     }
+
+    /// <summary>Calls the synchronous summary writer the way a script without async code does.</summary>
+    /// <param name="markdown">The Markdown to append.</param>
+    private static void AppendSummaryFromSynchronousCode(string markdown) => GitHubActions.AppendSummary(markdown);
 
     /// <summary>Scopes temporary <c>GITHUB_OUTPUT</c>, <c>GITHUB_ENV</c>, <c>GITHUB_PATH</c> and <c>GITHUB_STEP_SUMMARY</c> files around a test.</summary>
     internal sealed class GitHubEnvironmentFileExecutor : ITestExecutor

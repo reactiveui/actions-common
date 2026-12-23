@@ -40,7 +40,7 @@ runs:
 
     # msbuild comes from the PATH setup-msbuild adds. The step uses PowerShell because Git Bash did not find msbuild on
     # the Visual Studio 18 image.
-    - name: Build and pack UNO solution with MSBuild
+    - name: Build and pack the Uno solution with MSBuild
       shell: pwsh
       env:
         SRC_FOLDER: ${{ inputs.src-folder }}

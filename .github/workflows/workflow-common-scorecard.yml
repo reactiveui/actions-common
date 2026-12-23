@@ -22,18 +22,18 @@ jobs:
       id-token: write # publish the result to the OpenSSF Scorecard API
       security-events: write # upload the SARIF report to code scanning
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Analyze and publish
+      - name: Analyze and publish the Scorecard result
         uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: true
           fail_on_publish_error: true
-      - name: Upload report
+      - name: Upload the Scorecard report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

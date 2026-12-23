@@ -1,5 +1,5 @@
 name: GitHub release create
-description: Create a GitHub release and its tag from release-notes.md, attaching matching files from the signed folder.
+description: Create a GitHub release and its tag from release-notes.md, attaching matching files and any CycloneDX SBOM files from the signed folder.
 
 inputs:
   repository:
@@ -26,7 +26,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Create GitHub Release
+    - name: Create the GitHub release
       shell: bash
       env:
         REPO: ${{ inputs.repository }}

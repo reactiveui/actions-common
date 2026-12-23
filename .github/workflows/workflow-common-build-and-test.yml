@@ -61,12 +61,14 @@ on:
 jobs:
   # Only a macOS runner checks whether the change can affect macOS; other runners always build.
   changes:
+    name: Detect macOS changes
     if: inputs.enabled && (startsWith(inputs.runner, 'macos-') || startsWith(inputs.runner, 'xcode-'))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
@@ -79,19 +81,21 @@ jobs:
           checkout: 'false'
 
   build-and-test:
+    name: Build and test on ${{ inputs.runner }}
     needs: changes
     if: ${{ !cancelled() && inputs.enabled && (!(startsWith(inputs.runner, 'macos-') || startsWith(inputs.runner, 'xcode-')) || needs.changes.outputs.macos == 'true') }}
     runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
     env:
       DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 1
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
@@ -101,7 +105,7 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
           minver-tag-prefix: ${{ inputs.minverTagPrefix }}
 
-      - name: Build
+      - name: Build with the .NET CLI
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
@@ -109,7 +113,7 @@ jobs:
           solution-file: ${{ inputs.solutionFile }}
           create-packages: 'false'
 
-      - name: Test
+      - name: Run tests and collect coverage
         uses: $/.github/actions/dotnet-test
         with:
           configuration: ${{ inputs.configuration }}

@@ -63,6 +63,11 @@ on:
         default: false
         description: 'Run CodeQL JavaScript/TypeScript analysis'
 
+      auditWorkflows:
+        type: boolean
+        default: true
+        description: 'Audit workflows and actions with zizmor in the GitHub Actions job and send the findings to code scanning.'
+
 jobs:
   # Every enabled language runs on every event, whatever the change touched. A code scanning ruleset waits for each
   # analysis the default branch has, and a skipped job uploads none, so skipping by changed files blocks the merge.
@@ -73,15 +78,16 @@ jobs:
     name: Analyze C#
     if: ${{ inputs.analyzeCSharp }}
     runs-on: ${{ inputs.csharpRunsOn }}
+    timeout-minutes: 180
 
     steps:
-    - name: Checkout repository
+    - name: Check out the repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         fetch-depth: 0
         persist-credentials: false
 
-    - name: Setup .NET Environment
+    - name: Set up .NET
       uses: $/.github/actions/dotnet-environment
       with:
         dotnet-versions: ${{ inputs.dotnetVersions }}
@@ -89,7 +95,7 @@ jobs:
         solution-file: ${{ inputs.solutionFile }}
         install-workloads: ${{ inputs.installWorkloads && 'true' || 'false' }}
 
-    - name: Initialize CodeQL
+    - name: Start CodeQL
       uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         languages: csharp
@@ -104,7 +110,7 @@ jobs:
         apps: ${{ inputs.csharpFileBasedApps }}
         configuration: ${{ inputs.configuration }}
 
-    - name: Build
+    - name: Build with the .NET CLI
       if: inputs.csharpFileBasedApps == ''
       uses: $/.github/actions/dotnet-build
       with:
@@ -113,7 +119,7 @@ jobs:
         solution-file: ${{ inputs.solutionFile }}
         create-packages: 'false'
 
-    - name: Perform CodeQL Analysis
+    - name: Analyze with CodeQL
       uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         category: "/language:csharp"
@@ -125,23 +131,50 @@ jobs:
     name: Analyze GitHub Actions
     if: ${{ inputs.analyzeActions }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-    - name: Checkout repository
+    - name: Check out the repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         persist-credentials: false
 
-    - name: Initialize CodeQL
+    - name: Start CodeQL
       uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         languages: actions
         queries: security-extended
 
-    - name: Perform CodeQL Analysis
+    - name: Analyze with CodeQL
       uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         category: "/language:actions"
+
+    # zizmor sends its findings to code scanning under its own category. Neither the audit nor its upload fails this job.
+    - name: Set up .NET
+      id: audit-environment
+      if: ${{ !cancelled() && inputs.auditWorkflows }}
+      continue-on-error: true
+      uses: $/.github/actions/dotnet-environment
+      with:
+        stamp-version: 'false'
+
+    - name: Audit the workflows and actions with zizmor
+      id: audit
+      if: ${{ !cancelled() && steps.audit-environment.outcome == 'success' }}
+      continue-on-error: true
+      uses: $/.github/actions/audit-workflows
+      with:
+        fail-on-findings: 'false'
+        sarif-file: zizmor.sarif
+
+    - name: Upload the zizmor findings to code scanning
+      if: ${{ !cancelled() && steps.audit.outcome == 'success' && hashFiles('zizmor.sarif') != '' }}
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        sarif_file: zizmor.sarif
+        category: zizmor
 
   analyze-javascript:
     permissions:
@@ -150,20 +183,21 @@ jobs:
     name: Analyze JavaScript
     if: ${{ inputs.analyzeJavaScript }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-    - name: Checkout repository
+    - name: Check out the repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         persist-credentials: false
 
-    - name: Initialize CodeQL
+    - name: Start CodeQL
       uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         languages: javascript-typescript
         queries: security-extended
 
-    - name: Perform CodeQL Analysis
+    - name: Analyze with CodeQL
       uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         category: "/language:javascript-typescript"

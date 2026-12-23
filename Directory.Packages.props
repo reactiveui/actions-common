@@ -9,6 +9,8 @@
     <PackageVersion Include="SecuritySharp.Analyzers" Version="$(RoslynCommonAnalyzersVersion)" />
     <PackageVersion Include="OpenMcdf" Version="3.4.0" />
     <PackageVersion Include="Microsoft.Build" Version="18.13.1" />
+    <PackageVersion Include="NuGet.Packaging" Version="8.0.1" />
+    <PackageVersion Include="NuGet.ProjectModel" Version="8.0.1" />
     <PackageVersion Include="Refit" Version="18.2.1" />
     <PackageVersion Include="TUnit" Version="1.95.9" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
@@ -18,12 +20,14 @@
     <When Condition="'$(TargetFramework)' != '' And $([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net11.0'))">
       <ItemGroup>
         <PackageVersion Include="System.IO.Hashing" Version="11.0.1" />
+        <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
         <PackageVersion Include="Microsoft.Extensions.FileSystemGlobbing" Version="11.0.1" />
       </ItemGroup>
     </When>
     <Otherwise>
       <ItemGroup>
         <PackageVersion Include="System.IO.Hashing" Version="10.0.16" />
+        <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
         <PackageVersion Include="Microsoft.Extensions.FileSystemGlobbing" Version="10.0.16" />
       </ItemGroup>
     </Otherwise>

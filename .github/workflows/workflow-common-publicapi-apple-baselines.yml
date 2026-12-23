@@ -35,25 +35,26 @@ permissions: {}
 
 jobs:
   regen:
-    name: regen
+    name: Regenerate Apple public API baselines
     permissions:
       contents: read # check out the code
     runs-on: macos-latest
+    timeout-minutes: 90
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET Environment
+      - name: Set up .NET
         uses: $/.github/actions/dotnet-environment
         with:
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}
           install-workloads: true
 
-      - name: Restore
+      - name: Restore NuGet packages
         shell: bash
         env:
           SRC_FOLDER: ${{ inputs.srcFolder }}

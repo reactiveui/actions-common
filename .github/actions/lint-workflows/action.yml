@@ -1,0 +1,29 @@
+name: Lint workflows
+description: Download actionlint, check it against its published SHA-256, lint the workflows in the checkout, and write the problems as annotations and a job summary.
+
+inputs:
+  version:
+    description: 'actionlint version to download.'
+    required: false
+    # renovate: datasource=github-releases depName=rhysd/actionlint
+    default: '1.7.12'
+  ignore:
+    description: 'Extra regular expressions, one per line, of messages to ignore. Prefer the ignore list in .github/actionlint.yaml, which local runs also read.'
+    required: false
+    default: ''
+  shellcheck:
+    description: 'Also lint run scripts with shellcheck and pyflakes when the runner has them.'
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Lint workflows with actionlint
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        ACTIONLINT_VERSION: ${{ inputs.version }}
+        ACTIONLINT_IGNORE: ${{ inputs.ignore }}
+        ACTIONLINT_SHELLCHECK: ${{ inputs.shellcheck }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/lint-workflows.cs" -- "$ACTIONLINT_VERSION" "$ACTIONLINT_IGNORE" "$ACTIONLINT_SHELLCHECK"

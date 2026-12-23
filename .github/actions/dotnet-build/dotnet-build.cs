@@ -5,6 +5,7 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
 using ActionsCommon;
 using static System.Environment;
 
@@ -55,49 +56,46 @@ var buildConfiguration = configuration is "" && restoreOnly is not "true" ? "Rel
 
 string[] restoreConfiguration = buildConfiguration is "" ? [] : [$"-p:Configuration={buildConfiguration}"];
 
-var restoreExit = await GitHubActions.RunGroupAsync(
-    $"Restore {targetLabel}",
-    Dotnet,
-    ["restore", .. restoreConfiguration, .. target],
-    cancellationToken: cancellation.Token).ConfigureAwait(false);
+List<string[]> phases = [];
+
+var restoreExit = await RunPhaseAsync("Restore", $"Restore {targetLabel}", ["restore", .. restoreConfiguration, .. target]).ConfigureAwait(false);
 
 if (restoreExit is not 0 || restoreOnly is "true")
 {
-    if (restoreExit is 0)
-    {
-        GitHubActions.Success($"Restored {targetLabel}.");
-    }
-
-    return restoreExit;
+    return await FinishAsync(restoreExit).ConfigureAwait(false);
 }
 
-var buildExit = await GitHubActions.RunGroupAsync(
+var buildExit = await RunPhaseAsync(
+    "Build",
     $"Build {targetLabel} ({buildConfiguration})",
-    Dotnet,
-    ["build", "--no-restore", "--configuration", buildConfiguration, .. target],
-    cancellationToken: cancellation.Token).ConfigureAwait(false);
+    ["build", "--no-restore", "--configuration", buildConfiguration, .. target]).ConfigureAwait(false);
 
 if (buildExit is not 0 || createPackages is not "true")
 {
-    if (buildExit is 0)
-    {
-        GitHubActions.Success($"Built {targetLabel} ({buildConfiguration}).");
-    }
-
-    return buildExit;
+    return await FinishAsync(buildExit).ConfigureAwait(false);
 }
 
 string[] packOptions = packageOutput is "" ? ["-m:1"] : ["--output", Path.GetFullPath(packageOutput, workspace)];
 
-var packExit = await GitHubActions.RunGroupAsync(
+var packExit = await RunPhaseAsync(
+    "Pack",
     $"Pack {targetLabel} ({buildConfiguration})",
-    Dotnet,
-    ["pack", "--no-build", "--configuration", buildConfiguration, .. target, .. packOptions],
-    cancellationToken: cancellation.Token).ConfigureAwait(false);
+    ["pack", "--no-build", "--configuration", buildConfiguration, .. target, .. packOptions]).ConfigureAwait(false);
 
-if (packExit is 0)
+return await FinishAsync(packExit).ConfigureAwait(false);
+
+async Task<int> RunPhaseAsync(string phase, string title, string[] arguments)
 {
-    GitHubActions.Success($"Built and packed {targetLabel} ({buildConfiguration}).");
+    var started = Stopwatch.GetTimestamp();
+    var exitCode = await GitHubActions.RunGroupAsync(title, Dotnet, arguments, cancellationToken: cancellation.Token).ConfigureAwait(false);
+    phases.Add([GitHubActions.StatusIcon(exitCode is 0), phase, GitHubActions.FormatDuration(Stopwatch.GetElapsedTime(started))]);
+    return exitCode;
 }
 
-return packExit;
+async Task<int> FinishAsync(int exitCode)
+{
+    var scope = buildConfiguration is "" ? targetLabel : $"{targetLabel} ({buildConfiguration})";
+    var heading = $"### {GitHubActions.StatusIcon(exitCode is 0)} .NET build: {GitHubActions.EscapeMarkdownCell(scope)}\n\n";
+    await GitHubActions.AppendSummaryAsync(heading + GitHubActions.MarkdownTable(["Result", "Step", "Time"], phases, 0), cancellation.Token).ConfigureAwait(false);
+    return exitCode;
+}

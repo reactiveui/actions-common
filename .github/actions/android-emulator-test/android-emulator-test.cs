@@ -211,7 +211,12 @@ internal static partial class Program
 
         // ANDROID_SERIAL tells adb, and the projects that check it, which device to use.
         start.Environment["ANDROID_SERIAL"] = Serial;
-        return await GitHubActions.RunGroupAsync($"Run tests on {Serial} ({framework})", start, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var exitCode = await GitHubActions.RunGroupAsync($"Run tests on {Serial} ({framework})", start, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var result = exitCode is 0 ? "passed" : $"failed (exit {exitCode})";
+        await GitHubActions.AppendSummaryAsync(
+            $"### {GitHubActions.StatusIcon(exitCode is 0)} Android emulator tests {result}: {GitHubActions.EscapeMarkdownCell(Path.GetFileName(project))} ({framework})\n\n",
+            CancellationToken.None).ConfigureAwait(false);
+        return exitCode;
     }
 
     /// <summary>Asks the emulator to exit and stops it if it does not.</summary>
