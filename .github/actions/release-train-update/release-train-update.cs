@@ -507,7 +507,7 @@ internal static partial class Program
     /// <returns>The captured output.</returns>
     private static async Task<ProcessTextOutput> GhAsync(
         CancellationToken cancellationToken,
-        params IEnumerable<string> arguments)
+        params string[] arguments)
     {
         await AppToken.RefreshAsync(cancellationToken).ConfigureAwait(false);
         return await Process.RunAndCaptureTextAsync("gh", arguments, cancellationToken: cancellationToken)

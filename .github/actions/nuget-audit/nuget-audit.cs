@@ -218,8 +218,9 @@ internal static partial class Program
     /// <param name="listing">The parsed listing.</param>
     /// <param name="workspace">The checkout that project paths are shown relative to.</param>
     /// <returns>Each package with its project and whether the project references it directly.</returns>
-    private static IEnumerable<(string Project, JsonElement Package, bool Direct)> ReadPackages(JsonElement listing, string workspace)
+    private static List<(string Project, JsonElement Package, bool Direct)> ReadPackages(JsonElement listing, string workspace)
     {
+        List<(string Project, JsonElement Package, bool Direct)> packages = [];
         foreach (var project in ReadArray(listing, "projects"))
         {
             var path = GitHubActions.NormalizeFilePath(ReadString(project, "path"), workspace);
@@ -227,15 +228,17 @@ internal static partial class Program
             {
                 foreach (var package in ReadArray(framework, "topLevelPackages"))
                 {
-                    yield return (path, package, true);
+                    packages.Add((path, package, true));
                 }
 
                 foreach (var package in ReadArray(framework, "transitivePackages"))
                 {
-                    yield return (path, package, false);
+                    packages.Add((path, package, false));
                 }
             }
         }
+
+        return packages;
     }
 
     /// <summary>Writes each finding to the log and annotates the vulnerable packages.</summary>

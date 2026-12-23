@@ -37,10 +37,6 @@ on:
         type: string
         default: ''
         description: 'Extra SDKs to install alongside .NET 11, one per line.'
-      xcodeVersion:
-        type: string
-        default: ''
-        description: 'Xcode version on Apple runners. Empty keeps the runner default.'
       installWorkloads:
         type: boolean
         default: false
@@ -99,7 +95,6 @@ jobs:
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: ${{ inputs.dotnetVersions }}
-          xcode-version: ${{ inputs.xcodeVersion }}
           install-workloads: ${{ inputs.installWorkloads }}
           src-folder: ${{ inputs.srcFolder }}
           solution-file: ${{ inputs.solutionFile }}

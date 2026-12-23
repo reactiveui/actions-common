@@ -195,7 +195,7 @@ internal static partial class Program
     /// <summary>Gets the last non-blank lines of the output, without trailing white space.</summary>
     /// <param name="output">The output.</param>
     /// <returns>The lines.</returns>
-    internal static IEnumerable<string> Tail(string output)
+    internal static List<string> Tail(string output)
     {
         List<string> lines = [];
         foreach (var line in output.Split('\n'))

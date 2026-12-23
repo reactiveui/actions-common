@@ -133,14 +133,14 @@ internal static partial class Program
     /// <param name="arguments">The git arguments.</param>
     /// <returns>The trimmed output.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string Git(string workspace, params IEnumerable<string> arguments) => Capture(workspace, "git", arguments).StandardOutput.Trim();
+    private static string Git(string workspace, params string[] arguments) => Capture(workspace, "git", arguments).StandardOutput.Trim();
 
     /// <summary>Runs a command in the checkout and captures its output.</summary>
     /// <param name="workspace">The checkout folder.</param>
     /// <param name="command">The executable name or path.</param>
     /// <param name="arguments">The executable arguments.</param>
     /// <returns>The command output and exit status.</returns>
-    private static ProcessTextOutput Capture(string workspace, string command, IEnumerable<string> arguments)
+    private static ProcessTextOutput Capture(string workspace, string command, string[] arguments)
     {
         var start = new ProcessStartInfo(command) { WorkingDirectory = workspace, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments)

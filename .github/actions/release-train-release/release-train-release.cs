@@ -165,7 +165,7 @@ internal static partial class Program
             arguments.Add($"{key}={value}");
         }
 
-        var dispatch = await GhAsync(cancellationToken, arguments).ConfigureAwait(false);
+        var dispatch = await GhAsync(cancellationToken, [.. arguments]).ConfigureAwait(false);
         if (dispatch is { ExitStatus.ExitCode: not 0 })
         {
             GitHubActions.Error($"Could not start {entry.Workflow} in {entry.Repository}: {dispatch.StandardError.Trim()}");
@@ -415,7 +415,7 @@ internal static partial class Program
     /// <returns>The captured output.</returns>
     private static async Task<ProcessTextOutput> GhAsync(
         CancellationToken cancellationToken,
-        params IEnumerable<string> arguments)
+        params string[] arguments)
     {
         await AppToken.RefreshAsync(cancellationToken).ConfigureAwait(false);
         return await Process.RunAndCaptureTextAsync("gh", arguments, cancellationToken: cancellationToken)

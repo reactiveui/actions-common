@@ -1,5 +1,6 @@
 #!/usr/bin/env -S dotnet run --file
 #:include ../GitHubActions.cs
+#:include ../AppleWorkloads.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -55,7 +56,57 @@ internal static partial class Program
             start.ArgumentList.Add(argument);
         }
 
-        return GitHubActions.RunGroup($"Restore workloads for {found ?? srcFolder}", start);
+        var exitCode = GitHubActions.RunGroup($"Restore workloads for {found ?? srcFolder}", start);
+        if (exitCode == 0)
+        {
+            SelectWorkloadXcode(GetEnvironmentVariable("DOTNET_ROOT"));
+        }
+
+        return exitCode;
+    }
+
+    /// <summary>Points later steps at the Xcode the restored Apple workloads require, when the runner has it.</summary>
+    /// <param name="dotnetRoot">The .NET installation folder, or null when it is unknown.</param>
+    private static void SelectWorkloadXcode(string? dotnetRoot)
+    {
+        if (!OperatingSystem.IsMacOS() || dotnetRoot is not { Length: > 0 })
+        {
+            return;
+        }
+
+        var packs = Path.Combine(dotnetRoot, "packs");
+        if (!Directory.Exists(packs))
+        {
+            return;
+        }
+
+        // An Apple SDK pack folder is named for the Xcode it needs, such as Microsoft.iOS.Sdk.net11.0_27.3.
+        List<string> names = [];
+        foreach (var pack in Directory.EnumerateDirectories(packs))
+        {
+            names.Add(Path.GetFileName(pack));
+        }
+
+        if (AppleWorkloads.HighestXcodeVersion(names) is not { } version)
+        {
+            return;
+        }
+
+        var developer = $"/Applications/Xcode_{version}.app/Contents/Developer";
+        if (!Directory.Exists(developer))
+        {
+            GitHubActions.Caution($"The restored Apple workloads require Xcode {version}, which this runner does not have.");
+            return;
+        }
+
+        // MSBuild reads the environment variable as a property and imports the file before the workload chooses an SDK pack.
+        var temp = GetEnvironmentVariable("RUNNER_TEMP") is { Length: > 0 } runnerTemp ? runnerTemp : Path.GetTempPath();
+        var props = Path.Combine(temp, "actions-common-apple-target-platform.props");
+        File.WriteAllText(props, AppleWorkloads.TargetPlatformProps(names, version));
+
+        // DEVELOPER_DIR wins over xcode-select and over a value the job set earlier.
+        GitHubActions.ExportVariables(("DEVELOPER_DIR", developer), ("AfterTargetFrameworkInferenceTargets", props));
+        GitHubActions.Success($"Selected Xcode {version}, which the restored Apple workloads require, for every target framework.");
     }
 
     /// <summary>Finds the solution in the source folder, preferring .slnx over .sln.</summary>
