@@ -1,5 +1,5 @@
 name: CI result
-description: Fail when any job a workflow waits for failed or was cancelled. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
+description: Fail unless every job a workflow waits for succeeded or was skipped. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
 
 inputs:
   needs:
@@ -13,13 +13,27 @@ inputs:
 runs:
   using: composite
   steps:
-    # The checks stay in expressions so the required check needs no SDK, download or script to give its answer.
-    - name: Fail when a job failed or was cancelled
-      if: contains(fromJSON(inputs.needs).*.result, 'failure') || contains(fromJSON(inputs.needs).*.result, 'cancelled')
+    # GitHub can report results its documentation does not list, such as "abandoned" when no runner takes a job, so this
+    # looks for the good results. Expressions cannot test every item of a list. The runner images include jq, so the
+    # required check still needs no SDK or download to give its answer.
+    - name: Read the job results
+      id: results
       shell: bash
+      env:
+        RESULTS: ${{ toJSON(fromJSON(inputs.needs).*.result) }}
+      run: >-
+        jq --null-input --raw-output
+        'env.RESULTS | fromjson | "passed=\(length > 0 and all(.[]; . == "success" or . == "skipped"))", "found=\(unique | join(", "))"'
+        >> "$GITHUB_OUTPUT"
+
+    - name: Fail when a job did not succeed
+      if: steps.results.outputs.passed != 'true'
+      shell: bash
+      env:
+        FOUND: ${{ steps.results.outputs.found }}
       run: |
-        echo "::error title=CI result::A job this check waits for failed or was cancelled. Open that job in this run for the cause."
-        echo "### ❌ CI result: a required job failed or was cancelled" >> "$GITHUB_STEP_SUMMARY"
+        echo "::error title=CI result::A job this check waits for did not succeed. The job results were: $FOUND. Open this run for the cause."
+        echo "### ❌ CI result: a required job did not succeed (results: $FOUND)" >> "$GITHUB_STEP_SUMMARY"
         exit 1
 
     - name: Fail when a job was skipped
