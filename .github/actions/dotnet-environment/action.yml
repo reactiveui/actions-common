@@ -72,13 +72,20 @@ runs:
         echo "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> "$GITHUB_ENV"
         echo "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1" >> "$GITHUB_ENV"
 
+    # The system drive of a Windows runner has little room left once the SDKs and workloads are installed, and the
+    # restore of a large solution does not fit there. The work drive holds the checkout and has the space, so NuGet's
+    # packages, HTTP cache and scratch files go under the runner's temp folder on it.
+    - name: Put the NuGet folders on the work drive
+      if: runner.os == 'Windows'
+      uses: $/.github/actions/windows-nuget-folders
+
     - name: Configure Windows Defender exclusions
       if: runner.os == 'Windows'
       shell: pwsh
       # Real-time scanning of build output is a large share of Windows build time. Best-effort: -ErrorAction Continue
       # reports a failure and carries on, and the step's exit code ignores it.
       run: |
-        Add-MpPreference -ErrorAction Continue -ExclusionPath $env:GITHUB_WORKSPACE, $env:DOTNET_ROOT, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE '.nuget')
+        Add-MpPreference -ErrorAction Continue -ExclusionPath $env:GITHUB_WORKSPACE, $env:DOTNET_ROOT, $env:RUNNER_TEMP
         Add-MpPreference -ErrorAction Continue -ExclusionProcess dotnet.exe, MSBuild.exe, VBCSCompiler.exe
 
     - name: Restore .NET workloads

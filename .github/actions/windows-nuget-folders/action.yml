@@ -1,0 +1,10 @@
+name: Put the NuGet folders on the work drive
+description: Point NuGet's packages, HTTP cache and scratch folders at the runner's temp folder for the rest of the job. For Windows runners, whose system drive is too small for a large restore.
+
+runs:
+  using: composite
+  steps:
+    - name: Put the NuGet folders on the work drive
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/windows-nuget-folders.cs"

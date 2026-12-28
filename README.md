@@ -86,7 +86,7 @@ Each action writes its result to the run's summary page: build steps and times, 
 
 | Area | What the [actions](.github/actions) do |
 | --- | --- |
-| .NET | `dotnet-environment` installs SDKs and restores workloads. `dotnet-build` builds with the .NET CLI. `dotnet-build-uno` builds Uno solutions with MSBuild. `dotnet-test` runs tests and collects coverage. |
+| .NET | `dotnet-environment` installs SDKs and restores workloads. On Windows it runs `windows-nuget-folders`, which puts NuGet's packages, HTTP cache and scratch files on the work drive, because the system drive is too small for a large restore. `dotnet-build` builds with the .NET CLI. `dotnet-build-uno` builds Uno solutions with MSBuild. `dotnet-test` runs tests and collects coverage. |
 | Build setup | `setup-build-dependencies` installs system packages and runs the setup app. `dotnet-build-file-based-apps` accepts one glob per line and excludes matches prefixed with `!`. |
 | Device tests | `android-emulator-test` runs tests on Android. `apple-simulator-test` runs tests on iOS, tvOS or watchOS. `windows-app-runtime` installs the runtime WinUI tests need. |
 | Reporting | `codecov-upload` uploads coverage. `sonarcloud` runs the scanner and checks its quality gate. `snyk-scans` runs the enabled scans and saves the report. |
