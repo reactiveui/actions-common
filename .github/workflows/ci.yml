@@ -72,6 +72,10 @@ jobs:
         shell: bash
         run: dotnet run --file .github/tests/SbomGenerateActionTests.cs -- --no-ansi --progress off
 
+      - name: Test which failed runs are started again for lack of a runner
+        shell: bash
+        run: dotnet run --file .github/tests/UnstartedJobsTests.cs -- --no-ansi --progress off
+
       - name: Analyze C# with CodeQL
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
@@ -116,6 +120,10 @@ jobs:
       - name: Test the SBOM action script
         shell: bash
         run: dotnet run --file .github/tests/SbomGenerateActionTests.cs -- --no-ansi --progress off
+
+      - name: Test which failed runs are started again for lack of a runner
+        shell: bash
+        run: dotnet run --file .github/tests/UnstartedJobsTests.cs -- --no-ansi --progress off
 
   analyze-actions:
     name: Lint, audit and analyze the workflows
