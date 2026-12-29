@@ -1,0 +1,33 @@
+name: Rerun jobs that got no runner
+description: Start a failed workflow run again when every job that did not succeed was never taken by a runner.
+
+inputs:
+  run-id:
+    description: 'The failed workflow run.'
+    required: true
+  run-attempt:
+    description: 'The attempt of the run that failed.'
+    required: true
+  max-attempts:
+    description: 'The last attempt of a run. GitHub allows 50.'
+    default: '30'
+  wait-minutes:
+    description: 'Minutes to wait before starting the run again, while GitHub finds runners.'
+    default: '10'
+  gate-jobs:
+    description: 'Comma-separated names of jobs that only fail because another job did not succeed.'
+    default: 'ci-result'
+
+runs:
+  using: composite
+  steps:
+    - name: Start the jobs that got no runner again
+      shell: bash
+      env:
+        RUN_ID: ${{ inputs.run-id }}
+        RUN_ATTEMPT: ${{ inputs.run-attempt }}
+        MAX_ATTEMPTS: ${{ inputs.max-attempts }}
+        WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        GATE_JOBS: ${{ inputs.gate-jobs }}
+      working-directory: ${{ runner.temp }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/rerun-unstarted-jobs.cs" "-p:ActionSharedSources=$GITHUB_ACTION_PATH/../../../scripts/github/*.cs" "-p:ActionLocalSources=$GITHUB_ACTION_PATH/Program.*.cs" -- "$RUN_ID" "$RUN_ATTEMPT" "$MAX_ATTEMPTS" "$WAIT_MINUTES" "$GATE_JOBS"

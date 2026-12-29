@@ -70,4 +70,43 @@ internal interface IGitHubApi
     /// <returns>The app name.</returns>
     [Get("/app")]
     Task<GitHubApp> AppAsync(CancellationToken cancellationToken);
+
+    /// <summary>Reads the state of a workflow run.</summary>
+    /// <param name="repository">The owner and repository.</param>
+    /// <param name="run">The run.</param>
+    /// <param name="cancellationToken">The operation cancellation token.</param>
+    /// <returns>The current state of the run.</returns>
+    [Get("/repos/{**repository}/actions/runs/{run}")]
+    Task<GitHubWorkflowRun> WorkflowRunAsync(string repository, long run, CancellationToken cancellationToken);
+
+    /// <summary>Lists the jobs of the latest attempt of a workflow run.</summary>
+    /// <param name="repository">The owner and repository.</param>
+    /// <param name="run">The run.</param>
+    /// <param name="cancellationToken">The operation cancellation token.</param>
+    /// <returns>The first hundred jobs and the number of jobs in the run.</returns>
+    [Get("/repos/{**repository}/actions/runs/{run}/jobs?filter=latest&per_page=100")]
+    Task<GitHubWorkflowJobs> WorkflowJobsAsync(string repository, long run, CancellationToken cancellationToken);
+
+    /// <summary>Finds the newest run of a workflow for a branch and an event.</summary>
+    /// <param name="repository">The owner and repository.</param>
+    /// <param name="workflow">The workflow.</param>
+    /// <param name="branch">The branch the run is for.</param>
+    /// <param name="trigger">The event that started the run.</param>
+    /// <param name="cancellationToken">The operation cancellation token.</param>
+    /// <returns>A page that holds the newest run, or none.</returns>
+    [Get("/repos/{**repository}/actions/workflows/{workflow}/runs?per_page=1")]
+    Task<GitHubWorkflowRuns> NewestWorkflowRunAsync(
+        string repository,
+        long workflow,
+        string branch,
+        [AliasAs("event")] string trigger,
+        CancellationToken cancellationToken);
+
+    /// <summary>Starts the jobs of a completed run that failed or were cancelled again, with the jobs that wait for them.</summary>
+    /// <param name="repository">The owner and repository.</param>
+    /// <param name="run">The run.</param>
+    /// <param name="cancellationToken">The operation cancellation token.</param>
+    /// <returns>A task that completes when GitHub has accepted the request.</returns>
+    [Post("/repos/{**repository}/actions/runs/{run}/rerun-failed-jobs")]
+    Task RerunFailedJobsAsync(string repository, long run, CancellationToken cancellationToken);
 }

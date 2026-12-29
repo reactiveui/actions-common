@@ -53,6 +53,29 @@ jobs:
 | [GitHub release](.github/workflows/workflow-common-create-release.yml) and [package publishing](.github/workflows/workflow-common-publish-github-packages.yml) | Creates a release and tag with the packages and their SBOM files attached, or pushes packages to GitHub Packages. |
 | [Release train](.github/workflows/release-train.yml) | Releases repositories in the order defined by their dependencies in [release-train.json](build/release-train.json). |
 | [Lock inactive threads](.github/workflows/workflow-common-lock-threads.yml) | Locks inactive GitHub threads. |
+| [Rerun jobs that got no runner](.github/workflows/workflow-common-rerun-unstarted-jobs.yml) | Starts a failed run again when every job that did not succeed was never taken by a runner. |
+
+### Jobs that get no runner
+
+GitHub cancels a job that waited too long for a runner, most often a macOS one, and the run fails. Add this workflow to a repository to start such a run again after ten minutes, up to `maxAttempts` times (default 30). It keeps the jobs that passed. It leaves a run alone when a job ran and failed, when a later run is on the same branch, or when the run came from a fork. `gateJobs` names the jobs that only fail because another job did not succeed (default `ci-result`).
+
+```yaml
+name: Rerun jobs that got no runner
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    permissions:
+      actions: write
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-rerun-unstarted-jobs.yml@<sha> # main
+```
+
+GitHub starts a `workflow_run` workflow from the file on the default branch, so it works once that file is merged.
 
 ## Build and test options
 
@@ -101,9 +124,9 @@ The build and test summaries also show the peak memory of each step against the 
 | .NET | `dotnet-environment` installs SDKs and restores workloads. On Windows it runs `windows-nuget-folders`, which puts NuGet's packages, HTTP cache and scratch files on the work drive, because the system drive is too small for a large restore. `dotnet-build` builds with the .NET CLI. `dotnet-build-uno` builds Uno solutions with MSBuild. `dotnet-test` runs tests and collects coverage. |
 | Build setup | `setup-build-dependencies` installs system packages and runs the setup app. `dotnet-build-file-based-apps` accepts one glob per line and excludes matches prefixed with `!`. |
 | Device tests | `android-emulator-test` runs tests on Android. `apple-simulator-test` runs tests on iOS, tvOS or watchOS. `windows-app-runtime` installs the runtime WinUI tests need. |
-| Reporting | `codecov-upload` uploads coverage. `sonarcloud` runs the scanner and checks its quality gate. `snyk-scans` runs the enabled scans and saves the report. |
+| Reporting | `codecov-upload` uploads coverage. `sonarcloud` runs the scanner and checks its quality gate. `snyk-scans` runs the enabled scans and saves the report. A scan of a product the Snyk organisation has not turned on, such as Snyk Secrets, is shown as skipped. |
 | Versioning and releases | `minver` derives versions from Git tags. `compute-version-and-tag` picks the next release version. `source-ref-checkout` switches a full-history checkout to the branch, tag or commit a release builds from. `simplysign` signs and verifies NuGet packages using the latest stable SafeSign. |
-| CI checks | `detect-changes` selects Apple builds and device tests. `ci-result` combines job results into one required check. `validate-scripts` compiles the action scripts in parallel. `lint-workflows` runs actionlint on the workflows. `audit-workflows` runs zizmor on the workflows and actions. |
+| CI checks | `detect-changes` selects Apple builds and device tests. `ci-result` combines job results into one required check. `rerun-unstarted-jobs` starts a failed run again when its jobs got no runner. `validate-scripts` compiles the action scripts in parallel. `lint-workflows` runs actionlint on the workflows. `audit-workflows` runs zizmor on the workflows and actions. |
 | Security | `nuget-audit` lists vulnerable and deprecated NuGet packages and fails at a chosen severity. `sbom-generate` writes a CycloneDX 1.6 SBOM for each packed package from the restored NuGet graph, with no network access. |
 
 ### SBOM

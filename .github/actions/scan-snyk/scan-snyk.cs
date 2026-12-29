@@ -181,6 +181,7 @@ static (string Status, string Badge, bool Warning) DescribeScanResult(int exitCo
         Program.NoFindings => ("Completed. No findings.", "🟢 No findings", false),
         Program.HasFindings => ("Completed with findings.", "🔴 Findings", true),
         Program.NothingToScan => ("Nothing to scan. Snyk found no supported files.", "⚪ Nothing to scan", false),
+        Program.FeatureNotEnabled => ("Skipped: the Snyk organisation has not turned this scan on.", "⚪ Not enabled", false),
         _ => ($"Scan or report failed (exit {exitCode}).", "🟠 Scan failed", true),
     };
 
@@ -201,7 +202,7 @@ static void WriteScanResult(string title, int exitCode, string status)
             break;
         }
 
-        case Program.NothingToScan:
+        case Program.NothingToScan or Program.FeatureNotEnabled:
         {
             GitHubActions.Skipped(line);
             break;
@@ -306,6 +307,12 @@ internal static partial class Program
     /// <summary>Snyk's exit code when it found no files it can scan.</summary>
     internal const int NothingToScan = 3;
 
+    /// <summary>Stands for a scan of a product the Snyk organisation has not turned on. Snyk has no exit code of its own for it.</summary>
+    internal const int FeatureNotEnabled = -1;
+
+    /// <summary>The code of Snyk's "Feature not enabled" error.</summary>
+    private const string FeatureNotEnabledCode = "SNYK-CLI-0016";
+
     /// <summary>Limits the length of the findings table in the job summary.</summary>
     private const int MaxFindings = 15;
 
@@ -390,7 +397,10 @@ internal static partial class Program
     /// <param name="arguments">The Snyk arguments.</param>
     /// <param name="echo">Whether the output may be written to the job log and its error detail to GitHub.</param>
     /// <param name="cancellationToken">Cancels the scan.</param>
-    /// <returns>The exit code and the Markdown description of the error, if the command failed.</returns>
+    /// <returns>
+    /// The exit code and the Markdown description of the error, if the command failed. The exit code is
+    /// <see cref="FeatureNotEnabled"/>, with no error, when Snyk reports that the organisation has not turned the product on.
+    /// </returns>
     internal static async Task<(int ExitCode, string? Failure)> RunSnykAsync(
         string workingDirectory,
         string[] arguments,
@@ -409,9 +419,17 @@ internal static partial class Program
         }
 
         var exitCode = result.ExitStatus.ExitCode;
-        return (exitCode, exitCode is NoFindings or HasFindings or NothingToScan
-            ? null
-            : DescribeFailure($"{result.StandardOutput}\n{result.StandardError}", echo));
+        if (exitCode is NoFindings or HasFindings or NothingToScan)
+        {
+            return (exitCode, null);
+        }
+
+        // Snyk exits with the same code for every error, so only the error it names tells a product that is
+        // turned off from a scan that broke.
+        var output = $"{result.StandardOutput}\n{result.StandardError}";
+        return output.Contains(FeatureNotEnabledCode, StringComparison.Ordinal)
+            ? (FeatureNotEnabled, null)
+            : (exitCode, DescribeFailure(output, echo));
     }
 
     /// <summary>Writes a status annotation and a bounded SARIF summary for one scan.</summary>

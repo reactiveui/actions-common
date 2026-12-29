@@ -1,0 +1,45 @@
+name: Rerun jobs that got no runner
+
+# GitHub cancels a job that waited too long for a runner, most often a macOS one, and the run fails though nothing in
+# it did. A caller starts this from a workflow_run trigger on its build workflow. It starts such a run again as
+# "Re-run failed jobs" does: on the same commit, keeping what passed. A run in which a job ran and failed is left
+# for a person.
+on:
+  workflow_call:
+    inputs:
+      maxAttempts:
+        type: number
+        default: 30
+        description: 'The last attempt of a run. GitHub allows 50.'
+      gateJobs:
+        type: string
+        default: 'ci-result'
+        description: 'Comma-separated names of jobs that only fail because another job did not succeed.'
+
+# The job never checks out the repository and gets no secret. It reads how the jobs of the run ended.
+permissions: {}
+
+jobs:
+  rerun:
+    name: Start jobs that got no runner again
+    # A cancelled run was stopped by a person or by a later commit. A fork's run is left to its owner.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.run_attempt < inputs.maxAttempts }}
+    permissions:
+      actions: write # start the run again
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/dotnet-environment
+        with:
+          stamp-version: 'false'
+      - uses: $/.github/actions/rerun-unstarted-jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          run-attempt: ${{ github.event.workflow_run.run_attempt }}
+          max-attempts: ${{ inputs.maxAttempts }}
+          gate-jobs: ${{ inputs.gateJobs }}

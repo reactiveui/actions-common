@@ -18,4 +18,7 @@ DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(GitHubInstallation))]
 [JsonSerializable(typeof(GitHubAccessToken))]
 [JsonSerializable(typeof(GitHubApp))]
+[JsonSerializable(typeof(GitHubWorkflowRun))]
+[JsonSerializable(typeof(GitHubWorkflowRuns))]
+[JsonSerializable(typeof(GitHubWorkflowJobs))]
 internal sealed partial class GitHubJson : JsonSerializerContext;
