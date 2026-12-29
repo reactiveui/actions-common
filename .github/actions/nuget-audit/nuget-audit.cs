@@ -1,5 +1,6 @@
 #!/usr/bin/env -S dotnet run --file
 #:include ../GitHubActions.cs
+#:include PackageListing.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -11,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using ActionsCommon;
+using static ActionsCommon.PackageListing;
 using static System.Environment;
 
 return await Program.RunAsync(args).ConfigureAwait(false);
@@ -38,9 +40,6 @@ internal static partial class Program
 
     /// <summary>The JSON property that holds a package identifier.</summary>
     private const string IdProperty = "id";
-
-    /// <summary>How the listing names a project that has not been restored.</summary>
-    private const string Unrestored = "No assets file was found";
 
     /// <summary>The severities NuGet reports, from least to most severe.</summary>
     private static readonly string[] Severities = ["low", "moderate", "high", "critical"];
@@ -126,7 +125,7 @@ internal static partial class Program
         var result = await Process.RunAndCaptureTextAsync(start, cancellationToken).ConfigureAwait(false);
         var duration = GitHubActions.FormatDuration(Stopwatch.GetElapsedTime(started));
         var exitCode = result.ExitStatus.ExitCode;
-        if (ReadListing(result.StandardOutput, exitCode, skipUnrestored) is { } document)
+        if (PackageListing.Read(result.StandardOutput, exitCode, skipUnrestored) is { } document)
         {
             ReportProblems(document.RootElement);
             GitHubActions.Success($"{title} ({duration})");
@@ -143,68 +142,18 @@ internal static partial class Program
         return null;
     }
 
-    /// <summary>Parses a listing that can be trusted.</summary>
-    /// <param name="output">What the listing printed.</param>
-    /// <param name="exitCode">Its exit code.</param>
-    /// <param name="skipUnrestored">Accepts a failed listing whose only errors are projects that were not restored.</param>
-    /// <returns>The listing, or null when it failed or printed no JSON.</returns>
-    private static JsonDocument? ReadListing(string output, int exitCode, bool skipUnrestored)
-    {
-        if (exitCode is not 0 && !skipUnrestored)
-        {
-            return null;
-        }
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(output);
-        }
-        catch (JsonException)
-        {
-            // The caller writes the output to the log.
-            return null;
-        }
-
-        if (exitCode is 0 || HasOnlyUnrestoredErrors(document.RootElement))
-        {
-            return document;
-        }
-
-        document.Dispose();
-        return null;
-    }
-
-    /// <summary>Checks that a failed listing failed only because some projects were not restored.</summary>
-    /// <param name="listing">The parsed listing.</param>
-    /// <returns>True when there is an error and every error is such a project.</returns>
-    private static bool HasOnlyUnrestoredErrors(JsonElement listing)
-    {
-        var found = false;
-        foreach (var problem in ReadArray(listing, "problems"))
-        {
-            if (ReadString(problem, "level") is not "error")
-            {
-                continue;
-            }
-
-            if (!ReadString(problem, "text").StartsWith(Unrestored, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            found = true;
-        }
-
-        return found;
-    }
-
     /// <summary>Writes the problems the listing reports, such as a project that was not restored.</summary>
     /// <param name="listing">The parsed listing.</param>
     private static void ReportProblems(JsonElement listing)
     {
         foreach (var problem in ReadArray(listing, "problems"))
         {
+            // A shared project holds no packages, so there is nothing to tell its owner.
+            if (IsUnrestoredSharedProject(problem))
+            {
+                continue;
+            }
+
             GitHubActions.Warning(ReadString(problem, "text"), title: Title, file: ReadString(problem, "project"));
         }
     }
@@ -426,24 +375,6 @@ internal static partial class Program
     /// <param name="projects">The projects that use a package.</param>
     /// <returns>The first project path, or null when there is none.</returns>
     private static string? First(SortedSet<string> projects) => projects.Count is 0 ? null : projects.Min;
-
-    /// <summary>Reads an array property.</summary>
-    /// <param name="element">The JSON object.</param>
-    /// <param name="name">The property name.</param>
-    /// <returns>The array items, or nothing when the property is missing or not an array.</returns>
-    private static JsonElement.ArrayEnumerator ReadArray(JsonElement element, string name) =>
-        element.ValueKind is JsonValueKind.Object && element.TryGetProperty(name, out var array) && array.ValueKind is JsonValueKind.Array
-            ? array.EnumerateArray()
-            : default;
-
-    /// <summary>Reads a string property.</summary>
-    /// <param name="element">The JSON object.</param>
-    /// <param name="name">The property name.</param>
-    /// <returns>The text, or empty when the property is missing or not a string.</returns>
-    private static string ReadString(JsonElement element, string name) =>
-        element.ValueKind is JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.String
-            ? value.GetString() ?? string.Empty
-            : string.Empty;
 
     /// <summary>One vulnerable or deprecated package version.</summary>
     /// <param name="id">The package identifier.</param>
