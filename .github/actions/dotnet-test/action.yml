@@ -38,6 +38,10 @@ inputs:
     description: 'Write a dump when a test host crashes and upload it as an artifact. Every test project must reference Microsoft.Testing.Extensions.CrashDump at the version of Microsoft.Testing.Platform it runs on.'
     required: false
     default: 'false'
+  run-test-applications-directly:
+    description: 'Ask MSBuild once for the built test applications, then run them with dotnet test --test-modules, so dotnet test does not evaluate the projects itself. A test project with launch settings, RunArguments or its own RunWorkingDirectory makes the run use dotnet test --solution instead.'
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -60,9 +64,10 @@ runs:
         TEST_TIMEOUT: ${{ inputs.test-timeout }}
         TEST_PROJECTS: ${{ inputs.test-projects }}
         COLLECT_CRASH_DUMPS: ${{ inputs.collect-crash-dumps }}
+        RUN_DIRECTLY: ${{ inputs.run-test-applications-directly }}
         TUNIT_DISABLE_ARTIFACT_UPLOAD: ${{ inputs.upload-test-artifacts != 'true' && 'true' || env.TUNIT_DISABLE_ARTIFACT_UPLOAD }}
       working-directory: ${{ runner.temp }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/dotnet-test.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$CONFIGURATION" "$DETAILED_LOGGING" "$TEST_TIMEOUT" "$TEST_PROJECTS" "$COLLECT_CRASH_DUMPS"
+      run: dotnet run --file "$GITHUB_ACTION_PATH/dotnet-test.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$CONFIGURATION" "$DETAILED_LOGGING" "$TEST_TIMEOUT" "$TEST_PROJECTS" "$COLLECT_CRASH_DUMPS" "$RUN_DIRECTLY"
 
     - name: Upload per-OS coverage reports as build artifacts
       if: inputs.upload-test-artifacts == 'true'

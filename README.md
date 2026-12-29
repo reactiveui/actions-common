@@ -68,6 +68,16 @@ Device tests require `performTests` and a configured launcher. The workflow chec
 
 Launcher project paths are relative to the checkout. The workflow sets `AndroidDeviceTarget` or `AppleDeviceTarget` for device builds so desktop builds can keep their usual target frameworks.
 
+### Example apps
+
+Packaging example apps (trimming, AOT, R8, `wasm-opt`) can need more memory than a test job has to spare. Set `examplesSolutionFile` to a solution or solution filter of the examples, and give `solutionFile` one that leaves them out. The examples then build in their own jobs on Linux, Windows x64 and, for Apple targets, macOS, without tests. The Linux job also audits their NuGet packages. CodeQL, SonarCloud and Snyk restore and analyze `solutionFile` only.
+
+### How tests run
+
+`dotnet-build` turns off MSBuild node reuse, so no build worker stays in memory through the test step that follows it.
+
+`dotnet-test` runs `dotnet test --solution`, which evaluates the projects itself and then starts them. Set `runTestApplicationsDirectly` to `true` to try the other way: the action asks MSBuild once for the test applications and runs the built applications with `dotnet test --test-modules`. A test project with launch settings, `RunArguments` or its own `RunWorkingDirectory` makes that run use `dotnet test --solution` instead, and the log says so. The two ways can start a different number of test applications at once, so compare the peak memory in the two job summaries before you keep it on.
+
 ### Package audit and timeouts
 
 The Linux build lists NuGet packages that have a known vulnerability or are deprecated. It needs no secret, so it also runs on pull requests from forks.
@@ -81,6 +91,8 @@ The Linux build lists NuGet packages that have a known vulnerability or are depr
 ## Job summaries and logs
 
 Each action writes its result to the run's summary page: build steps and times, test results with coverage, changed areas, the NuGet audit, Codecov, SonarCloud, Snyk, signing and releases. Job logs mark each step with a tick, a cross or a caution sign and the time it took.
+
+The build and test summaries also show the peak memory of each step against the runner's memory, with the processes that used most of it. The number adds the working sets of every process, so shared pages count more than once. `dotnet-build-uno` does not measure memory.
 
 ## Composite actions
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env -S dotnet run --file
 #:include ../GitHubActions.cs
+#:include ../MemoryPeakTracker.cs
+#:include ../MemoryWatch.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -51,12 +53,19 @@ Console.CancelKeyPress += (_, eventArgs) =>
     cancellation.Cancel();
 };
 
+// A build worker that stays alive for reuse holds its memory through the test step that follows, where nothing reuses it.
+SetEnvironmentVariable("MSBUILDDISABLENODEREUSE", "1");
+
+SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0");
+
 // Package references can depend on the build configuration.
 var buildConfiguration = configuration is "" && restoreOnly is not "true" ? "Release" : configuration;
 
 string[] restoreConfiguration = buildConfiguration is "" ? [] : [$"-p:Configuration={buildConfiguration}"];
 
 List<string[]> phases = [];
+
+List<string[]> memory = [];
 
 var restoreExit = await RunPhaseAsync("Restore", $"Restore {targetLabel}", ["restore", .. restoreConfiguration, .. target]).ConfigureAwait(false);
 
@@ -87,8 +96,10 @@ return await FinishAsync(packExit).ConfigureAwait(false);
 async Task<int> RunPhaseAsync(string phase, string title, string[] arguments)
 {
     var started = Stopwatch.GetTimestamp();
+    using var watch = MemoryWatch.Start(cancellation.Token);
     var exitCode = await GitHubActions.RunGroupAsync(title, Dotnet, arguments, cancellationToken: cancellation.Token).ConfigureAwait(false);
     phases.Add([GitHubActions.StatusIcon(exitCode is 0), phase, GitHubActions.FormatDuration(Stopwatch.GetElapsedTime(started))]);
+    memory.Add(await watch.ReportAsync(phase).ConfigureAwait(false));
     return exitCode;
 }
 
@@ -96,6 +107,8 @@ async Task<int> FinishAsync(int exitCode)
 {
     var scope = buildConfiguration is "" ? targetLabel : $"{targetLabel} ({buildConfiguration})";
     var heading = $"### {GitHubActions.StatusIcon(exitCode is 0)} .NET build: {GitHubActions.EscapeMarkdownCell(scope)}\n\n";
-    await GitHubActions.AppendSummaryAsync(heading + GitHubActions.MarkdownTable(["Result", "Step", "Time"], phases, 0), cancellation.Token).ConfigureAwait(false);
+    var steps = GitHubActions.MarkdownTable(["Result", "Step", "Time"], phases, 0);
+    var peaks = $"\n{GitHubActions.MarkdownTable(MemoryWatch.Headers, memory)}\n{MemoryWatch.Note}\n\n";
+    await GitHubActions.AppendSummaryAsync(heading + steps + peaks, cancellation.Token).ConfigureAwait(false);
     return exitCode;
 }

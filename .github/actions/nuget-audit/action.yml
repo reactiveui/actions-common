@@ -14,6 +14,10 @@ inputs:
     description: 'Lowest vulnerability severity that fails the step: low, moderate, high or critical. "none" reports without failing.'
     required: false
     default: 'high'
+  skip-unrestored-projects:
+    description: 'Audit the other projects when some were not restored, such as one the solution leaves out of the configuration. Use it only after the build of the same solution succeeded.'
+    required: false
+    default: 'false'
 
 outputs:
   findings:
@@ -31,4 +35,5 @@ runs:
         SRC_FOLDER: ${{ inputs.src-folder }}
         SOLUTION_FILE: ${{ inputs.solution-file }}
         FAIL_LEVEL: ${{ inputs.fail-level }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/nuget-audit.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$FAIL_LEVEL"
+        SKIP_UNRESTORED: ${{ inputs.skip-unrestored-projects }}
+      run: dotnet run --file "$GITHUB_ACTION_PATH/nuget-audit.cs" -- "$SRC_FOLDER" "$SOLUTION_FILE" "$FAIL_LEVEL" "$SKIP_UNRESTORED"
