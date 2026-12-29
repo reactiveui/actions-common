@@ -36,6 +36,11 @@ on:
         default: 'src'
         description: 'Folder containing the solution'
 
+      examplesSolutionFile:
+        type: string
+        default: ''
+        description: 'Optional solution or solution filter of example apps, relative to srcFolder. It builds without tests in its own jobs on Linux, Windows x64 and, for Apple targets, macOS, so solutionFile can leave the examples out. Empty = no example jobs.'
+
       performTests:
         type: boolean
         default: true
@@ -171,6 +176,11 @@ on:
         type: string
         default: ''
         description: 'Optional global MTP test timeout (format [h|m|s], e.g. "5m"). Empty = no timeout.'
+
+      runTestApplicationsDirectly:
+        type: boolean
+        default: false
+        description: 'Run the built test applications with dotnet test --test-modules, so dotnet test does not evaluate the projects itself. A test project with launch settings, RunArguments or its own RunWorkingDirectory makes the run use dotnet test --solution instead.'
 
       testProjects:
         type: string
@@ -589,6 +599,7 @@ jobs:
           enable-detailed-test-logging: 'false'
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+          run-test-applications-directly: ${{ inputs.runTestApplicationsDirectly }}
           # The platform jobs upload the test diagnostics and artifacts.
           upload-test-artifacts: 'false'
 
@@ -735,6 +746,7 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+          run-test-applications-directly: ${{ inputs.runTestApplicationsDirectly }}
           # Both Windows legs report runner.os as Windows, so the Arm64 leg needs its own artifact names.
           artifact-suffix: ${{ runner.arch == 'ARM64' && '-ARM64' || '' }}
 
@@ -804,6 +816,7 @@ jobs:
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
+          run-test-applications-directly: ${{ inputs.runTestApplicationsDirectly }}
 
       # Every event audits the packages, fork pull requests included, because the audit needs no secret.
       - name: Audit NuGet packages for known vulnerabilities
@@ -836,6 +849,79 @@ jobs:
         with:
           container: 'true'
           artifact-suffix: container
+
+  # Packaging example apps (trimming, AOT, R8, wasm-opt) needs much of a runner's memory, so a caller can build them
+  # apart from the libraries and tests. WinUI and MAUI Windows XAML compile only on Windows.
+  build-examples:
+    name: Build the example apps on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || matrix.os == 'windows-latest' && 'Windows x64' || 'macOS' }}
+    needs: changes
+    if: ${{ !cancelled() && inputs.examplesSolutionFile != '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","windows-latest","{0}"]', needs.changes.outputs.macos-runner) || '["ubuntu-latest","windows-latest"]') }}
+    permissions:
+      contents: read # check out the code to build
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.examplesSolutionFile }}
+          install-workloads: ${{ inputs.installWorkloads }}
+          minver-tag-prefix: ${{ inputs.minverTagPrefix }}
+          minver-minimum-major-minor: ${{ inputs.minverMinimumMajorMinor }}
+          minver-auto-increment: ${{ inputs.minverAutoIncrement }}
+          minver-default-pre-release-identifiers: ${{ inputs.minverDefaultPreReleaseIdentifiers }}
+
+      - name: Set up build dependencies
+        if: inputs.linuxPackages != '' || inputs.macosPackages != '' || inputs.windowsPackages != '' || inputs.setupApp != ''
+        uses: $/.github/actions/setup-build-dependencies
+        with:
+          linux-packages: ${{ inputs.linuxPackages }}
+          macos-packages: ${{ inputs.macosPackages }}
+          windows-packages: ${{ inputs.windowsPackages }}
+          setup-app: ${{ inputs.setupApp }}
+
+      - name: Build the example apps with the .NET CLI
+        id: build
+        if: ${{ !inputs.useUNO || matrix.os != 'windows-latest' }}
+        uses: $/.github/actions/dotnet-build
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.examplesSolutionFile }}
+          create-packages: 'false'
+
+      - name: Build the Uno example apps with MSBuild
+        if: ${{ inputs.useUNO && matrix.os == 'windows-latest' }}
+        uses: $/.github/actions/dotnet-build-uno
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.examplesSolutionFile }}
+
+      # The other jobs audit only the packages solutionFile restores.
+      - name: Audit the example apps' NuGet packages for known vulnerabilities
+        if: ${{ inputs.auditNuGetPackages && matrix.os == 'ubuntu-latest' && steps.build.outcome == 'success' }}
+        uses: $/.github/actions/nuget-audit
+        with:
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.examplesSolutionFile }}
+          fail-level: ${{ inputs.nugetAuditFailLevel }}
+          # A solution can leave an example out of the configuration, such as an iOS app, so it is never restored.
+          skip-unrestored-projects: 'true'
 
   # Projects that only MSBuild can build, such as Uno.Sdk projects, build and test here so the rest keep the dotnet flow.
   build-msbuild:
@@ -889,4 +975,5 @@ jobs:
           solution-file: ${{ inputs.msbuildSolutionFile }}
           enable-detailed-test-logging: ${{ inputs.enableDetailedTestLogging }}
           test-timeout: ${{ inputs.testTimeout }}
+          run-test-applications-directly: ${{ inputs.runTestApplicationsDirectly }}
           artifact-suffix: '-msbuild'

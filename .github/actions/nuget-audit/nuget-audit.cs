@@ -39,17 +39,20 @@ internal static partial class Program
     /// <summary>The JSON property that holds a package identifier.</summary>
     private const string IdProperty = "id";
 
+    /// <summary>How the listing names a project that has not been restored.</summary>
+    private const string Unrestored = "No assets file was found";
+
     /// <summary>The severities NuGet reports, from least to most severe.</summary>
     private static readonly string[] Severities = ["low", "moderate", "high", "critical"];
 
     /// <summary>Audits the packages of a solution, project or source folder.</summary>
-    /// <param name="args">The source folder, the solution or project file and the failing severity.</param>
+    /// <param name="args">The source folder, the solution or project file, the failing severity and whether to skip unrestored projects.</param>
     /// <returns>The process exit code.</returns>
     internal static async Task<int> RunAsync(string[] args)
     {
-        if (args is not [var srcFolder, var solutionFile, var failLevelInput])
+        if (args is not [var srcFolder, var solutionFile, var failLevelInput, var skipUnrestoredInput])
         {
-            GitHubActions.Error("Expected the source folder, solution file and fail level arguments.");
+            GitHubActions.Error("Expected the source folder, solution file, fail level and skip unrestored arguments.");
             return UsageError;
         }
 
@@ -64,11 +67,12 @@ internal static partial class Program
         var folder = Path.GetFullPath(srcFolder, workspace);
         string[] target = solutionFile is "" ? [] : ["--project", Path.GetFullPath(solutionFile, folder)];
         var scope = solutionFile is "" ? srcFolder : solutionFile;
+        var skipUnrestored = skipUnrestoredInput is "true";
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(TimeoutMinutes));
         GitHubActions.Step($"Auditing the NuGet packages of {scope}...");
-        var vulnerable = await ListAsync(folder, target, ["--vulnerable", "--include-transitive"], timeout.Token).ConfigureAwait(false);
-        var deprecated = await ListAsync(folder, target, ["--deprecated"], timeout.Token).ConfigureAwait(false);
+        var vulnerable = await ListAsync(folder, target, ["--vulnerable", "--include-transitive"], skipUnrestored, timeout.Token).ConfigureAwait(false);
+        var deprecated = await ListAsync(folder, target, ["--deprecated"], skipUnrestored, timeout.Token).ConfigureAwait(false);
         if (vulnerable is null || deprecated is null)
         {
             await GitHubActions.AppendSummaryAsync(
@@ -99,9 +103,15 @@ internal static partial class Program
     /// <param name="folder">The folder that holds the solution or project.</param>
     /// <param name="target">The project option, or nothing to let dotnet find the solution.</param>
     /// <param name="options">The listing to produce.</param>
+    /// <param name="skipUnrestored">Accepts a listing whose only errors are projects that were not restored.</param>
     /// <param name="cancellationToken">Cancels the listing.</param>
     /// <returns>The parsed listing, or null when the command failed or printed no JSON.</returns>
-    private static async Task<JsonDocument?> ListAsync(string folder, string[] target, string[] options, CancellationToken cancellationToken)
+    private static async Task<JsonDocument?> ListAsync(
+        string folder,
+        string[] target,
+        string[] options,
+        bool skipUnrestored,
+        CancellationToken cancellationToken)
     {
         var title = $"dotnet package list {string.Join(' ', options)}";
 
@@ -116,19 +126,11 @@ internal static partial class Program
         var result = await Process.RunAndCaptureTextAsync(start, cancellationToken).ConfigureAwait(false);
         var duration = GitHubActions.FormatDuration(Stopwatch.GetElapsedTime(started));
         var exitCode = result.ExitStatus.ExitCode;
-        if (exitCode is 0)
+        if (ReadListing(result.StandardOutput, exitCode, skipUnrestored) is { } document)
         {
-            try
-            {
-                var document = JsonDocument.Parse(result.StandardOutput);
-                ReportProblems(document.RootElement);
-                GitHubActions.Success($"{title} ({duration})");
-                return document;
-            }
-            catch (JsonException)
-            {
-                // The output is written to the log below.
-            }
+            ReportProblems(document.RootElement);
+            GitHubActions.Success($"{title} ({duration})");
+            return document;
         }
 
         using (GitHubActions.Group($"Output of {title}"))
@@ -139,6 +141,62 @@ internal static partial class Program
         GitHubActions.Failure($"{title} failed with exit code {exitCode} ({duration})");
         GitHubActions.Error($"{title} did not produce a package listing (exit {exitCode}).", title: Title);
         return null;
+    }
+
+    /// <summary>Parses a listing that can be trusted.</summary>
+    /// <param name="output">What the listing printed.</param>
+    /// <param name="exitCode">Its exit code.</param>
+    /// <param name="skipUnrestored">Accepts a failed listing whose only errors are projects that were not restored.</param>
+    /// <returns>The listing, or null when it failed or printed no JSON.</returns>
+    private static JsonDocument? ReadListing(string output, int exitCode, bool skipUnrestored)
+    {
+        if (exitCode is not 0 && !skipUnrestored)
+        {
+            return null;
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(output);
+        }
+        catch (JsonException)
+        {
+            // The caller writes the output to the log.
+            return null;
+        }
+
+        if (exitCode is 0 || HasOnlyUnrestoredErrors(document.RootElement))
+        {
+            return document;
+        }
+
+        document.Dispose();
+        return null;
+    }
+
+    /// <summary>Checks that a failed listing failed only because some projects were not restored.</summary>
+    /// <param name="listing">The parsed listing.</param>
+    /// <returns>True when there is an error and every error is such a project.</returns>
+    private static bool HasOnlyUnrestoredErrors(JsonElement listing)
+    {
+        var found = false;
+        foreach (var problem in ReadArray(listing, "problems"))
+        {
+            if (ReadString(problem, "level") is not "error")
+            {
+                continue;
+            }
+
+            if (!ReadString(problem, "text").StartsWith(Unrestored, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            found = true;
+        }
+
+        return found;
     }
 
     /// <summary>Writes the problems the listing reports, such as a project that was not restored.</summary>

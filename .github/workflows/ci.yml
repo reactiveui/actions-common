@@ -56,6 +56,14 @@ jobs:
         shell: bash
         run: dotnet run --file .github/tests/SonarCloudActionTests.cs -- --no-ansi --progress off
 
+      - name: Test how the .NET test action lists test applications
+        shell: bash
+        run: dotnet run --file .github/tests/TestModulesTests.cs -- --no-ansi --progress off
+
+      - name: Test how the actions measure memory
+        shell: bash
+        run: dotnet run --file .github/tests/MemoryWatchTests.cs -- --no-ansi --progress off
+
       - name: Test the SBOM action script
         shell: bash
         run: dotnet run --file .github/tests/SbomGenerateActionTests.cs -- --no-ansi --progress off
@@ -88,6 +96,14 @@ jobs:
       - name: Test the workflow command and job summary helpers
         shell: bash
         run: dotnet run --file .github/tests/GitHubActionsTests.cs -- --no-ansi --progress off
+
+      - name: Test how the .NET test action lists test applications
+        shell: bash
+        run: dotnet run --file .github/tests/TestModulesTests.cs -- --no-ansi --progress off
+
+      - name: Test how the actions measure memory
+        shell: bash
+        run: dotnet run --file .github/tests/MemoryWatchTests.cs -- --no-ansi --progress off
 
       - name: Test the SBOM action script
         shell: bash

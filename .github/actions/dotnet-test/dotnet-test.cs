@@ -1,5 +1,9 @@
 #!/usr/bin/env -S dotnet run --file
 #:include ../GitHubActions.cs
+#:include ../MemoryPeakTracker.cs
+#:include ../MemoryWatch.cs
+#:include TestModule.cs
+#:include TestModules.cs
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
@@ -18,7 +22,7 @@ using ActionsCommon;
 using Microsoft.Extensions.FileSystemGlobbing;
 using static System.Environment;
 
-return Program.Run(args);
+return await Program.RunAsync(args).ConfigureAwait(false);
 
 /// <summary>Runs the solution's tests on Microsoft Testing Platform with native coverage.</summary>
 internal static partial class Program
@@ -51,13 +55,16 @@ internal static partial class Program
     private static readonly EnumerationOptions SolutionSearch = new() { AttributesToSkip = 0 };
 
     /// <summary>Runs dotnet test over the solution or the chosen projects.</summary>
-    /// <param name="args">The source folder, solution file, configuration, detailed logging flag, test timeout, test project globs and crash dump flag.</param>
+    /// <param name="args">
+    /// The source folder, solution file, configuration, detailed logging flag, test timeout, test project globs, crash dump flag
+    /// and whether to run the built test applications directly.
+    /// </param>
     /// <returns>The process exit code.</returns>
-    internal static int Run(string[] args)
+    internal static async Task<int> RunAsync(string[] args)
     {
-        if (args is not [var srcFolder, var solutionFile, var configuration, var detailedLogging, var testTimeout, var testProjects, var collectCrashDumps])
+        if (args is not [var srcFolder, var solutionFile, var configuration, var detailedLogging, var testTimeout, var testProjects, var collectCrashDumps, var runDirectly])
         {
-            GitHubActions.Error("Expected the source folder, solution file, configuration, detailed logging, test timeout, test projects and crash dump arguments.");
+            GitHubActions.Error("Expected the source folder, solution file, configuration, detailed logging, test timeout, test projects, crash dump and direct run arguments.");
             return UsageError;
         }
 
@@ -74,7 +81,7 @@ internal static partial class Program
         }
 
         var solutionPath = solutionFile is not "" ? Path.GetFullPath(solutionFile, folder) : FindSolution(folder);
-        string[] solution = solutionPath is null ? [] : [SolutionOption, solutionPath];
+        var target = solutionPath;
 
         var patterns = testProjects.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (patterns is not [])
@@ -90,24 +97,225 @@ internal static partial class Program
                 return Failure;
             }
 
-            solution = [SolutionOption, filterPath];
+            target = filterPath;
         }
 
-        var options = RunOptions(detailedLogging, testTimeout, collectCrashDumps);
-
         // No --results-directory: parallel test hosts sharing one directory collide on log_<ts>.diag names.
+        string[] options = [.. RunOptions(detailedLogging, testTimeout, collectCrashDumps), "--coverage", "--coverage-output-format", "cobertura"];
+        var startedAt = TimeProvider.System.GetUtcNow().UtcDateTime;
+        var started = Stopwatch.GetTimestamp();
+        using var cancellation = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+
+        List<string[]> memory = [];
+        var exitCode = string.Equals(runDirectly, "true", StringComparison.OrdinalIgnoreCase)
+            ? await RunTestsAsync(folder, target, configuration, options, memory, cancellation.Token).ConfigureAwait(false)
+            : await RunSolutionAsync(folder, target, configuration, options, memory, cancellation.Token).ConfigureAwait(false);
+        WriteSummary(folder, $"{srcFolder} ({configuration})", exitCode, Stopwatch.GetElapsedTime(started), startedAt);
+        await GitHubActions.AppendSummaryAsync($"\n{GitHubActions.MarkdownTable(MemoryWatch.Headers, memory)}\n{MemoryWatch.Note}\n\n", cancellation.Token)
+            .ConfigureAwait(false);
+        return exitCode;
+    }
+
+    /// <summary>Runs dotnet test over the solution, which evaluates the projects itself and then starts them.</summary>
+    /// <param name="folder">The solution folder.</param>
+    /// <param name="target">The solution or solution filter to test, or null to find it in the folder.</param>
+    /// <param name="configuration">The build configuration.</param>
+    /// <param name="options">The test options.</param>
+    /// <param name="memory">Receives the memory row of the step.</param>
+    /// <param name="cancellationToken">Cancels the processes.</param>
+    /// <returns>The exit code.</returns>
+    private static async Task<int> RunSolutionAsync(
+        string folder,
+        string? target,
+        string configuration,
+        string[] options,
+        List<string[]> memory,
+        CancellationToken cancellationToken)
+    {
+        using var watch = MemoryWatch.Start(cancellationToken);
+        var exitCode = await RunSolutionTestsAsync(folder, target, configuration, options, cancellationToken).ConfigureAwait(false);
+        memory.Add(await watch.ReportAsync("Run the tests").ConfigureAwait(false));
+        return exitCode;
+    }
+
+    /// <summary>Starts dotnet test over the solution without building it.</summary>
+    /// <param name="folder">The solution folder.</param>
+    /// <param name="target">The solution or solution filter to test, or null to find it in the folder.</param>
+    /// <param name="configuration">The build configuration.</param>
+    /// <param name="options">The test options.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>The exit code.</returns>
+    private static Task<int> RunSolutionTestsAsync(string folder, string? target, string configuration, string[] options, CancellationToken cancellationToken)
+    {
+        string[] solution = target is null ? [] : [SolutionOption, target];
+        return RunDotnetTestAsync(
+            folder,
+            $"Run tests in {Path.GetFileName(folder)} ({configuration})",
+            ["test", .. solution, "--no-build", "--configuration", configuration, .. options],
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the built test applications with --test-modules, so dotnet test does not evaluate the projects itself. A project
+    /// that needs more than a file to run makes the whole run go through dotnet test --solution.
+    /// </summary>
+    /// <param name="folder">The solution folder.</param>
+    /// <param name="target">The solution or solution filter to test, or null to find it in the folder.</param>
+    /// <param name="configuration">The build configuration.</param>
+    /// <param name="options">The test options.</param>
+    /// <param name="memory">Receives the memory row of each step.</param>
+    /// <param name="cancellationToken">Cancels the processes.</param>
+    /// <returns>The first exit code that is not success, or success.</returns>
+    private static async Task<int> RunTestsAsync(
+        string folder,
+        string? target,
+        string configuration,
+        string[] options,
+        List<string[]> memory,
+        CancellationToken cancellationToken)
+    {
+        int listExit;
+        List<TestModule> modules;
+        using (var listWatch = MemoryWatch.Start(cancellationToken))
+        {
+            (listExit, modules) = await TestModules.ListAsync(folder, target, configuration, cancellationToken).ConfigureAwait(false);
+            memory.Add(await listWatch.ReportAsync("List the test applications").ConfigureAwait(false));
+        }
+
+        if (listExit is not 0)
+        {
+            return listExit;
+        }
+
+        if (!CanRun(modules))
+        {
+            return Failure;
+        }
+
+        using var watch = MemoryWatch.Start(cancellationToken);
+        var exitCode = await RunModulesAsync(folder, target, configuration, options, modules, cancellationToken).ConfigureAwait(false);
+        memory.Add(await watch.ReportAsync("Run the tests").ConfigureAwait(false));
+        return exitCode;
+    }
+
+    /// <summary>Runs the listed modules.</summary>
+    /// <param name="folder">The solution folder.</param>
+    /// <param name="target">The solution or solution filter, or null to find it in the folder.</param>
+    /// <param name="configuration">The build configuration.</param>
+    /// <param name="options">The test options.</param>
+    /// <param name="modules">The listed modules.</param>
+    /// <param name="cancellationToken">Cancels the processes.</param>
+    /// <returns>The first exit code that is not success, or success.</returns>
+    private static async Task<int> RunModulesAsync(
+        string folder,
+        string? target,
+        string configuration,
+        string[] options,
+        List<TestModule> modules,
+        CancellationToken cancellationToken)
+    {
+        if (NeedsProjectMode(modules, folder))
+        {
+            return await RunSolutionTestsAsync(folder, target, configuration, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        var title = $"Run tests in {Path.GetFileName(folder)} ({configuration})";
+
+        GitHubActions.Step($"Running {modules.Count} test application(s):");
+        foreach (var module in modules)
+        {
+            GitHubActions.Detail(module.TargetFramework, TestModules.ModuleFile(module));
+        }
+
+        var (root, runs) = TestModules.PlanRuns(modules);
+        var exitCode = 0;
+        foreach (var patterns in runs)
+        {
+            var runExit = await RunDotnetTestAsync(folder, title, ["test", "--test-modules", patterns, "--root-directory", root, .. options], cancellationToken)
+                .ConfigureAwait(false);
+            exitCode = exitCode is 0 ? runExit : exitCode;
+        }
+
+        return exitCode;
+    }
+
+    /// <summary>Reports the listed projects that cannot run: none at all, a VSTest project, or one that is not built.</summary>
+    /// <param name="modules">The listed modules.</param>
+    /// <returns>True when every module can run.</returns>
+    private static bool CanRun(List<TestModule> modules)
+    {
+        if (modules is [])
+        {
+            GitHubActions.Error("No test project was found to run.");
+            return false;
+        }
+
+        foreach (var module in modules)
+        {
+            if (!module.IsTestingPlatformApplication)
+            {
+                GitHubActions.Error($"{module.Project} ({module.TargetFramework}) is a VSTest project. Only Microsoft Testing Platform projects run here.");
+                return false;
+            }
+
+            if (File.Exists(TestModules.ModuleFile(module)))
+            {
+                continue;
+            }
+
+            GitHubActions.Error($"{module.Project} ({module.TargetFramework}) is not built: {TestModules.ModuleFile(module)} is missing.");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Checks for a module that --test-modules cannot run as dotnet test would run its project.</summary>
+    /// <param name="modules">The listed modules.</param>
+    /// <param name="folder">The solution folder.</param>
+    /// <returns>True when the run has to go through the solution.</returns>
+    private static bool NeedsProjectMode(List<TestModule> modules, string folder)
+    {
+        foreach (var module in modules)
+        {
+            if (TestModules.UnsupportedReason(module, folder) is not { } reason)
+            {
+                continue;
+            }
+
+            GitHubActions.Caution($"{module.Project} {reason}, which --test-modules cannot apply. The tests run with dotnet test --solution instead.");
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Runs dotnet test in the solution folder, where global.json selects the test platform.</summary>
+    /// <param name="folder">The solution folder.</param>
+    /// <param name="title">The log group title.</param>
+    /// <param name="arguments">The arguments.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>The exit code.</returns>
+    private static Task<int> RunDotnetTestAsync(string folder, string title, string[] arguments, CancellationToken cancellationToken)
+    {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = folder, UseShellExecute = false };
-        string[] arguments = ["test", .. solution, "--no-build", "--configuration", configuration, .. options, "--coverage", "--coverage-output-format", "cobertura"];
         foreach (var argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
 
-        var startedAt = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var started = Stopwatch.GetTimestamp();
-        var exitCode = GitHubActions.RunGroup($"Run tests in {srcFolder} ({configuration})", start);
-        WriteSummary(folder, $"{srcFolder} ({configuration})", exitCode, Stopwatch.GetElapsedTime(started), startedAt);
-        return exitCode;
+        // An app host started from --test-modules finds the runtime through DOTNET_ROOT.
+        if (GetEnvironmentVariable("DOTNET_ROOT") is not { Length: > 0 } && GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host)
+        {
+            start.Environment["DOTNET_ROOT"] = Path.GetDirectoryName(host);
+        }
+
+        return GitHubActions.RunGroupAsync(title, start, cancellationToken: cancellationToken);
     }
 
     /// <summary>Writes the test result and the coverage of each report from this run to the log and the job summary.</summary>
