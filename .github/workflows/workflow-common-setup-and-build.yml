@@ -197,6 +197,11 @@ on:
         default: false
         description: 'Also run the CodeQL JavaScript/TypeScript analysis.'
 
+      codeqlCSharpBuildMode:
+        type: string
+        default: 'none'
+        description: 'How CodeQL reads the C# code. "none" reads the source without building and sees no generated code. "manual" traces a build of the solution, so it sees generated code and every target framework, and the traced build takes several times as long as a plain one.'
+
       sonarProjectKey:
         type: string
         default: ''
@@ -397,6 +402,7 @@ jobs:
       configuration: ${{ inputs.configuration }}
       installWorkloads: ${{ inputs.installWorkloads }}
       csharpRunsOn: ${{ needs.changes.outputs.analysis-runner }}
+      csharpBuildMode: ${{ inputs.codeqlCSharpBuildMode }}
       analyzeJavaScript: ${{ inputs.analyzeJavaScript }}
 
   snyk-dependency-override:

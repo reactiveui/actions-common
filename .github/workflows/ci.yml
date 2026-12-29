@@ -64,6 +64,10 @@ jobs:
         shell: bash
         run: dotnet run --file .github/tests/MemoryWatchTests.cs -- --no-ansi --progress off
 
+      - name: Test which package listings the NuGet audit trusts
+        shell: bash
+        run: dotnet run --file .github/tests/PackageListingTests.cs -- --no-ansi --progress off
+
       - name: Test the SBOM action script
         shell: bash
         run: dotnet run --file .github/tests/SbomGenerateActionTests.cs -- --no-ansi --progress off
@@ -104,6 +108,10 @@ jobs:
       - name: Test how the actions measure memory
         shell: bash
         run: dotnet run --file .github/tests/MemoryWatchTests.cs -- --no-ansi --progress off
+
+      - name: Test which package listings the NuGet audit trusts
+        shell: bash
+        run: dotnet run --file .github/tests/PackageListingTests.cs -- --no-ansi --progress off
 
       - name: Test the SBOM action script
         shell: bash
