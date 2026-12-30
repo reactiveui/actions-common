@@ -1,26 +1,38 @@
 #!/usr/bin/env -S dotnet run --file
 #:include ../GitHubActions.cs
+#:include CodecovCommit.cs
+#:include CodecovPayload.cs
+#:include CodecovUploader.cs
 
+#:property TargetFramework=net11.0
 #:package Refit
 
 // Copyright (c) ReactiveUI and Contributors. All rights reserved.
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Security.Cryptography;
+using System.Diagnostics;
 using ActionsCommon;
 using Refit;
 using static System.Environment;
 
-if (args is not [var coverageFolder, var cliUrl, var cliPath])
+const int UsageError = 2;
+
+const int UploadMinutes = 20;
+
+const string Ingest = "https://ingest.codecov.io";
+
+if (args is not [var coverageFolder, var pullRequestHeadSha])
 {
-    GitHubActions.Error("Expected the coverage folder, Codecov CLI URL and Codecov CLI path arguments.");
-    return Program.UsageError;
+    GitHubActions.Error("Usage: codecov-upload.cs -- <coverage folder> <pull request head SHA or empty>");
+    return UsageError;
 }
 
-if (!await Program.DownloadCliAsync(new(cliUrl), cliPath).ConfigureAwait(false))
+if (GetEnvironmentVariable("GITHUB_REPOSITORY") is not { Length: > 0 } repository
+    || GetEnvironmentVariable("GITHUB_SHA") is not { Length: > 0 } sha)
 {
-    return 1;
+    GitHubActions.Error("GITHUB_REPOSITORY and GITHUB_SHA are required.");
+    return UsageError;
 }
 
 Directory.SetCurrentDirectory(GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory());
@@ -31,122 +43,111 @@ if (!Directory.Exists(coverageFolder))
     return 1;
 }
 
-var reports = Directory.GetFiles(coverageFolder, "*.cobertura.xml", Program.Recursive);
+var reports = Directory.GetFiles(coverageFolder, "*.cobertura.xml", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 });
 
 Array.Sort(reports, StringComparer.Ordinal);
 
 if (reports.Length == 0)
 {
-    GitHubActions.Warning($"No Cobertura reports found under '{coverageFolder}'.");
+    GitHubActions.Error($"No Cobertura reports found under '{coverageFolder}'.");
+    return 1;
+}
+
+GitHubActions.Info($"Found {reports.Length} Cobertura reports under '{coverageFolder}'.");
+
+using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(UploadMinutes));
+
+var cancellationToken = timeout.Token;
+
+var commit = CodecovCommit.FromGitHub(
+    sha,
+    GetEnvironmentVariable("GITHUB_REF") ?? string.Empty,
+    GetEnvironmentVariable("GITHUB_HEAD_REF") ?? string.Empty,
+    pullRequestHeadSha);
+
+var payloadPath = Path.Combine(GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(), $"codecov-payload-{Guid.NewGuid():N}.json");
+
+string? page = null;
+
+string? refusal = null;
+
+try
+{
+    var payload = new FileStream(payloadPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.Asynchronous);
+    await using (payload.ConfigureAwait(false))
+    {
+        await CodecovPayload.WriteAsync(
+            payload,
+            Directory.GetCurrentDirectory(),
+            reports,
+            await RepositoryFilesAsync(cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    var payloadBytes = new FileInfo(payloadPath).Length;
+
+    GitHubActions.Info($"Sending {payloadBytes:N0} bytes for commit {commit.Sha} to Codecov.");
+
+    using var client = CodecovUploader.CreateClient(Ingest, payloadBytes);
+
+    var workflow = GetEnvironmentVariable("GITHUB_WORKFLOW");
+
+    // A secret saved with a trailing newline is not a valid HTTP header value.
+    var token = (GetEnvironmentVariable("CODECOV_TOKEN") ?? string.Empty).Trim();
+
+    page = await CodecovUploader.UploadAsync(
+        client,
+        new(repository, commit, token, RunUrl(repository), workflow, $"{workflow} - {GetEnvironmentVariable("GITHUB_JOB")}"),
+        payloadPath,
+        cancellationToken).ConfigureAwait(false);
+}
+catch (ApiException exception)
+{
+    refusal = $"{(int)exception.StatusCode} {exception.ReasonPhrase}: {exception.Content}";
+}
+catch (HttpRequestException exception)
+{
+    refusal = exception.Message;
+}
+finally
+{
+    File.Delete(payloadPath);
+}
+
+var uploaded = refusal is null;
+
+if (uploaded)
+{
+    GitHubActions.Success($"Codecov queued {reports.Length} coverage reports for processing. Results: {page ?? $"https://app.codecov.io/gh/{repository}"}");
 }
 else
 {
-    GitHubActions.Info($"Found {reports.Length} Cobertura reports under '{coverageFolder}'.");
+    GitHubActions.Error($"Codecov did not take the upload. {refusal}", "Codecov");
 }
 
-// A secret saved with a trailing newline is not a valid HTTP header value, so the CLI rejects it.
-if (GetEnvironmentVariable(Program.TokenVariable) is { } token)
-{
-    SetEnvironmentVariable(Program.TokenVariable, token.Trim());
-}
-
-List<string> arguments = ["upload-coverage"];
-
-foreach (var report in reports)
-{
-    arguments.Add("--file");
-    arguments.Add(report);
-}
-
-var uploadExit = await GitHubActions.RunGroupAsync("Upload coverage to Codecov", cliPath, [.. arguments]).ConfigureAwait(false);
-
-var outcome = uploadExit is 0 ? "uploaded" : $"upload failed (exit {uploadExit}) for";
-
-var dashboard = GetEnvironmentVariable("GITHUB_REPOSITORY") is { Length: > 0 } repository
-    ? $"[Open the Codecov dashboard](https://app.codecov.io/gh/{repository}).\n\n"
-    : string.Empty;
+var outcome = uploaded ? "uploaded" : "upload failed for";
 
 await GitHubActions.AppendSummaryAsync(
-    $"### {GitHubActions.StatusIcon(uploadExit is 0)} Codecov: {outcome} {reports.Length} coverage report(s)\n\n{dashboard}").ConfigureAwait(false);
+    $"### {GitHubActions.StatusIcon(uploaded)} Codecov: {outcome} {reports.Length} coverage report(s)\n\n[Open the Codecov dashboard](https://app.codecov.io/gh/{repository}).\n\n",
+    cancellationToken).ConfigureAwait(false);
 
-return uploadExit;
+return uploaded ? 0 : 1;
 
-/// <summary>Downloads Codecov's standalone CLI and uploads every Cobertura coverage report under a folder.</summary>
-internal static partial class Program
+// Names the page of this run, which Codecov links the upload to.
+static string? RunUrl(string repository) =>
+    GetEnvironmentVariable("GITHUB_SERVER_URL") is { Length: > 0 } server && GetEnvironmentVariable("GITHUB_RUN_ID") is { Length: > 0 } run
+        ? $"{server}/{repository}/actions/runs/{run}"
+        : null;
+
+// Lists the files git tracks. Codecov matches the paths inside the reports against this list.
+static async Task<string[]> RepositoryFilesAsync(CancellationToken cancellationToken)
 {
-    /// <summary>The exit code for missing arguments.</summary>
-    internal const int UsageError = 2;
-
-    /// <summary>The environment variable the Codecov CLI reads its upload token from.</summary>
-    internal const string TokenVariable = "CODECOV_TOKEN";
-
-    /// <summary>The Unix mode of the CLI: rwxr-xr-x.</summary>
-    private const UnixFileMode Executable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-        | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
-
-    /// <summary>Downloads the CLI and its checksum.</summary>
-    [Headers("User-Agent: reactiveui-actions-common")]
-    internal interface IDownloadApi
+    var listing = await Process.RunAndCaptureTextAsync("git", ["ls-files", "-z"], cancellationToken: cancellationToken).ConfigureAwait(false);
+    if (listing.ExitStatus.ExitCode == 0)
     {
-        /// <summary>Opens a download as a stream.</summary>
-        /// <param name="url">The absolute URL.</param>
-        /// <param name="cancellationToken">The operation cancellation token.</param>
-        /// <returns>The response body.</returns>
-        [Get("")]
-        Task<Stream> StreamAsync([Url] Uri url, CancellationToken cancellationToken);
-
-        /// <summary>Reads a download as text.</summary>
-        /// <param name="url">The absolute URL.</param>
-        /// <param name="cancellationToken">The operation cancellation token.</param>
-        /// <returns>The response body.</returns>
-        [Get("")]
-        Task<string> TextAsync([Url] Uri url, CancellationToken cancellationToken);
+        return listing.StandardOutput.Split('\0', StringSplitOptions.RemoveEmptyEntries);
     }
 
-    /// <summary>Gets the options that walk the coverage folder and its subfolders.</summary>
-    internal static EnumerationOptions Recursive { get; } = new() { RecurseSubdirectories = true, AttributesToSkip = 0 };
-
-    /// <summary>Downloads the CLI, checks it against its published SHA-256 and saves it as an executable.</summary>
-    /// <param name="url">The CLI download URL; the checksum file is the same URL with .SHA256SUM appended.</param>
-    /// <param name="path">Where to save the CLI.</param>
-    /// <returns>Whether the CLI is ready to run.</returns>
-    internal static async Task<bool> DownloadCliAsync(Uri url, string path)
-    {
-        var downloads = RestService.ForGenerated<IDownloadApi>(
-            url.GetLeftPart(UriPartial.Authority),
-            new RefitSettings { HttpMessageHandlerFactory = static () => new HttpRetryHandler(new()) { InnerHandler = new HttpClientHandler() } });
-        var buffer = new MemoryStream();
-        await using (buffer.ConfigureAwait(false))
-        {
-            var download = await downloads.StreamAsync(url, CancellationToken.None).ConfigureAwait(false);
-            await using (download.ConfigureAwait(false))
-            {
-                await download.CopyToAsync(buffer).ConfigureAwait(false);
-            }
-        }
-
-        var binary = buffer.ToArray();
-        var checksumFile = await downloads.TextAsync(new($"{url}.SHA256SUM"), CancellationToken.None).ConfigureAwait(false);
-
-        // The checksum file holds "<hex digest>  <file name>".
-        var separator = checksumFile.IndexOf(' ', StringComparison.Ordinal);
-        var expected = Convert.FromHexString(separator < 0 ? checksumFile.Trim() : checksumFile[..separator]);
-        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(binary), expected))
-        {
-            GitHubActions.Error($"The Codecov CLI from {url} does not match its published SHA-256.");
-            return false;
-        }
-
-        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, PreallocationSize = binary.Length };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = Executable;
-        }
-
-        await using var stream = new FileStream(path, options);
-        await stream.WriteAsync(binary).ConfigureAwait(false);
-
-        GitHubActions.Success($"Codecov CLI from {url} matches its published SHA-256.");
-        return true;
-    }
+    GitHubActions.Warning("git could not list the files of the repository, so Codecov has to match report paths by itself.");
+    return [];
 }

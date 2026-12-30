@@ -1,5 +1,5 @@
 name: Codecov upload
-description: Download Codecov's standalone CLI for the runner OS, check its SHA-256, and upload every Cobertura report under a folder.
+description: Upload every Cobertura report under a folder to Codecov in one request, without Codecov's uploader.
 
 inputs:
   coverage-folder:
@@ -14,7 +14,7 @@ runs:
       shell: bash
       env:
         COVERAGE_FOLDER: ${{ inputs.coverage-folder }}
-        CODECOV_CLI_URL: https://cli.codecov.io/latest/${{ runner.os == 'Windows' && 'windows/codecov.exe' || runner.os == 'macOS' && 'macos/codecov' || 'linux/codecov' }}
-        CODECOV_CLI_PATH: ${{ runner.temp }}/${{ runner.os == 'Windows' && 'codecov.exe' || 'codecov' }}
+        # A pull request run checks out a merge commit. Codecov reports on the newest commit of the branch.
+        PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       working-directory: ${{ runner.temp }}
-      run: dotnet run --file "$GITHUB_ACTION_PATH/codecov-upload.cs" -- "$COVERAGE_FOLDER" "$CODECOV_CLI_URL" "$CODECOV_CLI_PATH"
+      run: dotnet run --file "$GITHUB_ACTION_PATH/codecov-upload.cs" -- "$COVERAGE_FOLDER" "$PULL_REQUEST_HEAD_SHA"
