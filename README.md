@@ -95,6 +95,8 @@ Launcher project paths are relative to the checkout. The workflow sets `AndroidD
 
 GitHub has few macOS runners to hand out, so one job does all the macOS work: it builds, tests and then builds the example apps. It runs on Apple silicon, on the image that has the Xcode version the .NET Apple workloads require.
 
+GitHub cancels a macOS job that waited about 15 minutes for a runner. The workflow then tries again by itself, in the same run: "Build and test on macOS (second try)" starts only when no runner took the first job, and a third and a fourth try follow the same way, with no wait in between. Four tries give GitHub about an hour to find a runner. On a run where the first job gets a runner, the other three are skipped. A job that ran and failed is never tried again. The "macOS result" job fails the run unless one try passed.
+
 Intel Macs are near the end of their support, so no job runs on one by default. A repository that still needs an Intel build sets `macosIntelRunner` to an Intel image label, such as `macos-15-intel`. That adds a second job, "Build and test on macOS Intel", which builds and tests there.
 
 ### Example apps
