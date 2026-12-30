@@ -39,7 +39,7 @@ on:
       examplesSolutionFile:
         type: string
         default: ''
-        description: 'Optional solution or solution filter of example apps, relative to srcFolder. It builds without tests in its own jobs on Linux, Windows x64 and, for Apple targets, macOS, so solutionFile can leave the examples out. Empty = no example jobs.'
+        description: 'Optional solution or solution filter of example apps, relative to srcFolder. It builds without tests in its own jobs on Linux and Windows x64, and for Apple targets in the macOS job after the tests, so solutionFile can leave the examples out. Empty = no example builds.'
 
       performTests:
         type: boolean
@@ -94,7 +94,12 @@ on:
       macosRunner:
         type: string
         default: 'macos-latest'
-        description: 'Runner label for the macOS build, e.g. "xcode-27" for the image that carries Xcode 27.'
+        description: 'Runner label for the macOS build, e.g. "xcode-27" for the image that carries Xcode 27. macOS builds on Apple silicon only.'
+
+      macosIntelRunner:
+        type: string
+        default: ''
+        description: 'Runner label of an Intel macOS image, e.g. "macos-15-intel", for a repository that still needs an Intel build. It adds a second macOS job that builds and tests there. Empty = no Intel job.'
 
       analysisRunner:
         type: string
@@ -756,9 +761,10 @@ jobs:
           # Both Windows legs report runner.os as Windows, so the Arm64 leg needs its own artifact names.
           artifact-suffix: ${{ runner.arch == 'ARM64' && '-ARM64' || '' }}
 
-  # Linux always builds. macOS builds only when the change affects projects with macOS target frameworks.
+  # Linux always builds. macOS builds only when the change affects projects with macOS target frameworks, on Apple
+  # silicon. A caller that names an Intel runner gets a second macOS job there.
   build-unix:
-    name: Build and test on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || 'macOS' }}
+    name: Build and test on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || matrix.os == inputs.macosIntelRunner && 'macOS Intel' || 'macOS' }}
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
@@ -772,7 +778,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","{0}"]', needs.changes.outputs.macos-runner) || '["ubuntu-latest"]') }}
+        os: >-
+          ${{ fromJSON(needs.changes.outputs.macos != 'true' && '["ubuntu-latest"]' ||
+          inputs.macosIntelRunner == '' && format('["ubuntu-latest","{0}"]', needs.changes.outputs.macos-runner) ||
+          format('["ubuntu-latest","{0}","{1}"]', needs.changes.outputs.macos-runner, inputs.macosIntelRunner)) }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -823,6 +832,35 @@ jobs:
           test-timeout: ${{ inputs.testTimeout }}
           test-projects: ${{ inputs.testProjects }}
           run-test-applications-directly: ${{ inputs.runTestApplicationsDirectly }}
+          # Both macOS jobs report the same OS, so the Intel one names its artifacts apart.
+          artifact-suffix: ${{ matrix.os == inputs.macosIntelRunner && '-Intel' || '' }}
+
+      # GitHub has few macOS runners to hand out, so the example apps build here after the tests and take no second
+      # runner. The examples can need workloads that solutionFile does not.
+      - name: Restore the workloads of the example apps
+        if: >-
+          ${{ !cancelled() && inputs.examplesSolutionFile != '' && inputs.installWorkloads &&
+          matrix.os == needs.changes.outputs.macos-runner && steps.build.outcome == 'success' }}
+        uses: $/.github/actions/dotnet-environment
+        with:
+          dotnet-versions: |
+            10.0.x
+            ${{ inputs.dotnetVersions }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.examplesSolutionFile }}
+          install-workloads: 'true'
+          stamp-version: 'false'
+
+      - name: Build the example apps with the .NET CLI
+        if: >-
+          ${{ !cancelled() && inputs.examplesSolutionFile != '' &&
+          matrix.os == needs.changes.outputs.macos-runner && steps.build.outcome == 'success' }}
+        uses: $/.github/actions/dotnet-build
+        with:
+          configuration: ${{ inputs.configuration }}
+          src-folder: ${{ inputs.srcFolder }}
+          solution-file: ${{ inputs.examplesSolutionFile }}
+          create-packages: 'false'
 
       # Every event audits the packages, fork pull requests included, because the audit needs no secret.
       - name: Audit NuGet packages for known vulnerabilities
@@ -857,9 +895,10 @@ jobs:
           artifact-suffix: container
 
   # Packaging example apps (trimming, AOT, R8, wasm-opt) needs much of a runner's memory, so a caller can build them
-  # apart from the libraries and tests. WinUI and MAUI Windows XAML compile only on Windows.
+  # apart from the libraries and tests. WinUI and MAUI Windows XAML compile only on Windows. The macOS job builds the
+  # examples itself, after its tests.
   build-examples:
-    name: Build the example apps on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || matrix.os == 'windows-latest' && 'Windows x64' || 'macOS' }}
+    name: Build the example apps on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || 'Windows x64' }}
     needs: changes
     if: ${{ !cancelled() && inputs.examplesSolutionFile != '' }}
     runs-on: ${{ matrix.os }}
@@ -867,7 +906,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && format('["ubuntu-latest","windows-latest","{0}"]', needs.changes.outputs.macos-runner) || '["ubuntu-latest","windows-latest"]') }}
+        os: [ubuntu-latest, windows-latest]
     permissions:
       contents: read # check out the code to build
     steps:

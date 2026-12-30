@@ -41,7 +41,7 @@ jobs:
 
 | Workflow | What it does |
 | --- | --- |
-| [Build and test](.github/workflows/workflow-common-setup-and-build.yml) | Builds and tests on Windows x64, Windows Arm64, and Linux. Adds macOS when the affected projects target Apple platforms. Merges coverage and runs Codecov, SonarCloud, Snyk, CodeQL, and a NuGet vulnerability audit. |
+| [Build and test](.github/workflows/workflow-common-setup-and-build.yml) | Builds and tests on Windows x64, Windows Arm64, and Linux. Adds macOS on Apple silicon when the affected projects target Apple platforms. Merges coverage and runs Codecov, SonarCloud, Snyk, CodeQL, and a NuGet vulnerability audit. |
 | [Native AOT smoke test](.github/workflows/workflow-common-aot-smoke.yml) | Publishes and runs a small Native AOT app on Windows and Linux, plus macOS when Apple targets are detected. |
 | [Apple API baselines](.github/workflows/workflow-common-publicapi-apple-baselines.yml) | Regenerates public API baselines for Apple target frameworks on macOS. |
 | [Single runner build](.github/workflows/workflow-common-build-and-test.yml) | Builds and tests on the runner named by the caller. |
@@ -91,9 +91,15 @@ Device tests require `performTests` and a configured launcher. The workflow chec
 
 Launcher project paths are relative to the checkout. The workflow sets `AndroidDeviceTarget` or `AppleDeviceTarget` for device builds so desktop builds can keep their usual target frameworks.
 
+### macOS
+
+GitHub has few macOS runners to hand out, so one job does all the macOS work: it builds, tests and then builds the example apps. It runs on Apple silicon, on the image that has the Xcode version the .NET Apple workloads require.
+
+Intel Macs are near the end of their support, so no job runs on one by default. A repository that still needs an Intel build sets `macosIntelRunner` to an Intel image label, such as `macos-15-intel`. That adds a second job, "Build and test on macOS Intel", which builds and tests there.
+
 ### Example apps
 
-Packaging example apps (trimming, AOT, R8, `wasm-opt`) can need more memory than a test job has to spare. Set `examplesSolutionFile` to a solution or solution filter of the examples, and give `solutionFile` one that leaves them out. The examples then build in their own jobs on Linux, Windows x64 and, for Apple targets, macOS, without tests. The Linux job also audits their NuGet packages. CodeQL, SonarCloud and Snyk restore and analyze `solutionFile` only.
+Packaging example apps (trimming, AOT, R8, `wasm-opt`) can need more memory than a test job has to spare. Set `examplesSolutionFile` to a solution or solution filter of the examples, and give `solutionFile` one that leaves them out. The examples then build without tests: in their own jobs on Linux and Windows x64, and for Apple targets in the macOS job after its tests. The Linux job also audits their NuGet packages. CodeQL, SonarCloud and Snyk restore and analyze `solutionFile` only.
 
 ### How tests run
 
