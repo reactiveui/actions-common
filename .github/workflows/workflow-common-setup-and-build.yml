@@ -452,6 +452,7 @@ jobs:
       - changes
       - build-windows
       - build-unix
+      - build-macos-result
       - build-msbuild
     # SonarCloud can still run when a platform fails, and merge queue runs still publish the coverage artifact.
     # Findings the Linux build held back still need this job to fail the run.
@@ -460,6 +461,7 @@ jobs:
       (needs.changes.outputs.sonar-enabled == 'true' || needs.changes.outputs.snyk-enabled == 'true')) ||
       needs.build-unix.outputs.nuget-audit-findings == 'true' ||
       (inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' &&
+      (needs.build-macos-result.result == 'success' || needs.build-macos-result.result == 'skipped') &&
       (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped'))) }}
     runs-on: ${{ (needs.changes.outputs.sonar-enabled == 'true' || needs.changes.outputs.snyk-enabled == 'true') && needs.changes.outputs.analysis-runner || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
@@ -470,7 +472,7 @@ jobs:
       RUN_SONAR: ${{ needs.changes.result == 'success' && needs.changes.outputs.sonar-enabled == 'true' }}
       RUN_SNYK: ${{ needs.changes.result == 'success' && needs.changes.outputs.snyk-enabled == 'true' }}
       SCAN_NUGET: ${{ needs.changes.outputs.snyk-enabled == 'true' && (vars.SNYK_RUNS_ON == '' || vars.SNYK_RUNS_ON == needs.changes.outputs.analysis-runner) }}
-      COLLECT_COVERAGE: ${{ inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' && (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped') }}
+      COLLECT_COVERAGE: ${{ inputs.performTests && needs.build-windows.result == 'success' && needs.build-unix.result == 'success' && (needs.build-macos-result.result == 'success' || needs.build-macos-result.result == 'skipped') && (needs.build-msbuild.result == 'success' || needs.build-msbuild.result == 'skipped') }}
       UPLOAD_CODECOV: ${{ inputs.uploadCodecov && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) }}
       COVERAGE_FOLDER: ${{ inputs.srcFolder }}/TestResults/collected
     steps:
@@ -761,10 +763,10 @@ jobs:
           # Both Windows legs report runner.os as Windows, so the Arm64 leg needs its own artifact names.
           artifact-suffix: ${{ runner.arch == 'ARM64' && '-ARM64' || '' }}
 
-  # Linux always builds. macOS builds only when the change affects projects with macOS target frameworks, on Apple
-  # silicon. A caller that names an Intel runner gets a second macOS job there.
+  # Linux always builds. A caller that names an Intel macOS runner gets a job there too, when the change affects
+  # projects with macOS target frameworks. The build-macos jobs share these steps.
   build-unix:
-    name: Build and test on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || matrix.os == inputs.macosIntelRunner && 'macOS Intel' || 'macOS' }}
+    name: Build and test on ${{ matrix.os == 'ubuntu-latest' && 'Linux' || 'macOS Intel' }}
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
@@ -779,10 +781,14 @@ jobs:
       fail-fast: false
       matrix:
         os: >-
-          ${{ fromJSON(needs.changes.outputs.macos != 'true' && '["ubuntu-latest"]' ||
-          inputs.macosIntelRunner == '' && format('["ubuntu-latest","{0}"]', needs.changes.outputs.macos-runner) ||
-          format('["ubuntu-latest","{0}","{1}"]', needs.changes.outputs.macos-runner, inputs.macosIntelRunner)) }}
-    steps:
+          ${{ fromJSON(needs.changes.outputs.macos == 'true' && inputs.macosIntelRunner != '' &&
+          format('["ubuntu-latest","{0}"]', inputs.macosIntelRunner) || '["ubuntu-latest"]') }}
+    steps: &unix-steps
+      # A job that no runner took has no outputs, which is how the next macOS try knows to run.
+      - name: Record that a runner took the job
+        id: started
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -833,14 +839,14 @@ jobs:
           test-projects: ${{ inputs.testProjects }}
           run-test-applications-directly: ${{ inputs.runTestApplicationsDirectly }}
           # Both macOS jobs report the same OS, so the Intel one names its artifacts apart.
-          artifact-suffix: ${{ matrix.os == inputs.macosIntelRunner && '-Intel' || '' }}
+          artifact-suffix: ${{ runner.os == 'macOS' && runner.arch == 'X64' && '-Intel' || '' }}
 
       # GitHub has few macOS runners to hand out, so the example apps build here after the tests and take no second
       # runner. The examples can need workloads that solutionFile does not.
       - name: Restore the workloads of the example apps
         if: >-
           ${{ !cancelled() && inputs.examplesSolutionFile != '' && inputs.installWorkloads &&
-          matrix.os == needs.changes.outputs.macos-runner && steps.build.outcome == 'success' }}
+          runner.os == 'macOS' && runner.arch == 'ARM64' && steps.build.outcome == 'success' }}
         uses: $/.github/actions/dotnet-environment
         with:
           dotnet-versions: |
@@ -854,7 +860,7 @@ jobs:
       - name: Build the example apps with the .NET CLI
         if: >-
           ${{ !cancelled() && inputs.examplesSolutionFile != '' &&
-          matrix.os == needs.changes.outputs.macos-runner && steps.build.outcome == 'success' }}
+          runner.os == 'macOS' && runner.arch == 'ARM64' && steps.build.outcome == 'success' }}
         uses: $/.github/actions/dotnet-build
         with:
           configuration: ${{ inputs.configuration }}
@@ -865,7 +871,7 @@ jobs:
       # Every event audits the packages, fork pull requests included, because the audit needs no secret.
       - name: Audit NuGet packages for known vulnerabilities
         id: nuget-audit
-        if: ${{ !cancelled() && inputs.auditNuGetPackages && matrix.os == 'ubuntu-latest' && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.auditNuGetPackages && runner.os == 'Linux' && steps.build.outcome == 'success' }}
         # Report findings in the final job so they do not prevent platform coverage from being collected.
         continue-on-error: true
         uses: $/.github/actions/nuget-audit
@@ -878,7 +884,7 @@ jobs:
       - name: Scan the container image with Snyk
         id: snyk-container
         if: >-
-          ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.environment.outcome == 'success' &&
+          ${{ !cancelled() && runner.os == 'Linux' && steps.environment.outcome == 'success' &&
           needs.changes.result == 'success' && needs.changes.outputs.snyk-enabled == 'true' &&
           needs.changes.outputs.analysis-runner != 'ubuntu-latest' && hashFiles('Dockerfile') != '' }}
         # Report findings in the final job so they do not prevent platform coverage from being collected.
@@ -893,6 +899,88 @@ jobs:
         with:
           container: 'true'
           artifact-suffix: container
+
+      # The macOS result job reads this, because a try is allowed to fail without failing the run.
+      - name: Record that the job passed
+        id: passed
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
+
+  # macOS builds on Apple silicon, only when the change affects projects with macOS target frameworks. GitHub has
+  # few macOS runners to hand out and cancels a job that waited about 15 minutes for one. Each try after the first
+  # runs only when no runner took the one before it, with no wait in between, so nobody has to start the run again.
+  # Four tries give GitHub about an hour to find a runner. A try does not fail the run by itself:
+  # build-macos-result does, unless one try passed.
+  build-macos:
+    name: Build and test on macOS
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.macos == 'true' }}
+    runs-on: ${{ needs.changes.outputs.macos-runner }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
+    continue-on-error: true
+    permissions: &macos-permissions
+      contents: read # check out the code to build
+    outputs: &macos-outputs
+      started: ${{ steps.started.outputs.value }}
+      passed: ${{ steps.passed.outputs.value }}
+    steps: *unix-steps
+
+  build-macos-second-try:
+    name: Build and test on macOS (second try)
+    needs: [changes, build-macos]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.macos == 'true' &&
+      needs.build-macos.outputs.started != 'true' }}
+    runs-on: ${{ needs.changes.outputs.macos-runner }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
+    continue-on-error: true
+    permissions: *macos-permissions
+    outputs: *macos-outputs
+    steps: *unix-steps
+
+  build-macos-third-try:
+    name: Build and test on macOS (third try)
+    needs: [changes, build-macos, build-macos-second-try]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.macos == 'true' &&
+      needs.build-macos.outputs.started != 'true' && needs.build-macos-second-try.result != 'skipped' &&
+      needs.build-macos-second-try.outputs.started != 'true' }}
+    runs-on: ${{ needs.changes.outputs.macos-runner }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
+    continue-on-error: true
+    permissions: *macos-permissions
+    outputs: *macos-outputs
+    steps: *unix-steps
+
+  build-macos-fourth-try:
+    name: Build and test on macOS (fourth try)
+    needs: [changes, build-macos, build-macos-second-try, build-macos-third-try]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.macos == 'true' &&
+      needs.build-macos.outputs.started != 'true' && needs.build-macos-second-try.result != 'skipped' &&
+      needs.build-macos-second-try.outputs.started != 'true' && needs.build-macos-third-try.result != 'skipped' &&
+      needs.build-macos-third-try.outputs.started != 'true' }}
+    runs-on: ${{ needs.changes.outputs.macos-runner }}
+    timeout-minutes: ${{ inputs.jobTimeoutMinutes }}
+    continue-on-error: true
+    permissions: *macos-permissions
+    outputs: *macos-outputs
+    steps: *unix-steps
+
+  build-macos-result:
+    name: macOS result
+    needs: [changes, build-macos, build-macos-second-try, build-macos-third-try, build-macos-fourth-try]
+    if: ${{ !cancelled() && needs.changes.outputs.macos == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require one macOS job to pass
+        if: >-
+          ${{ needs.build-macos.outputs.passed != 'true' && needs.build-macos-second-try.outputs.passed != 'true' &&
+          needs.build-macos-third-try.outputs.passed != 'true' && needs.build-macos-fourth-try.outputs.passed != 'true' }}
+        run: |
+          echo "::error title=macOS::No macOS job passed. Either one ran and failed, or no runner took any of the four tries."
+          exit 1
 
   # Packaging example apps (trimming, AOT, R8, wasm-opt) needs much of a runner's memory, so a caller can build them
   # apart from the libraries and tests. WinUI and MAUI Windows XAML compile only on Windows. The macOS job builds the
