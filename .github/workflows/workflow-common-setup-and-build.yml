@@ -279,6 +279,11 @@ on:
         required: false
         description: 'SonarCloud token.'
 
+    outputs:
+      all-jobs-passed:
+        description: '"true" when a macOS try got no runner, a later one passed and every other job passed or was skipped. The ci-result action reads it.'
+        value: ${{ jobs.confirm-after-macos-retry.outputs.passed }}
+
 jobs:
   # Other events have no comparison, so detect-changes reports code changes and scans every project for macOS.
   changes:
@@ -973,6 +978,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
+    outputs:
+      retried: ${{ needs.build-macos.outputs.started != 'true' }}
     steps:
       - name: Require one macOS job to pass
         if: >-
@@ -981,6 +988,44 @@ jobs:
         run: |
           echo "::error title=macOS::No macOS job passed. Either one ran and failed, or no runner took any of the four tries."
           exit 1
+
+  # A macOS try that got no runner makes GitHub report this whole workflow as "abandoned" to its caller, even when a
+  # later try passed. This job then checks every job except the tries, which build-macos-result covers, and tells the
+  # caller through all-jobs-passed. Every other job of this workflow belongs in needs. The job never fails, so a run
+  # that only lacked runners can still be started again, and a cancelled run skips it.
+  confirm-after-macos-retry:
+    name: Confirm every job passed after a macOS retry
+    needs:
+      - changes
+      - android-tests
+      - apple-simulator-tests
+      - codeql
+      - snyk-dependency-override
+      - snyk-comment
+      - sonarcloud
+      - build-windows
+      - build-unix
+      - build-macos-result
+      - build-examples
+      - build-msbuild
+    if: ${{ !cancelled() && needs.build-macos-result.result == 'success' && needs.build-macos-result.outputs.retried == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      passed: ${{ steps.passed.outputs.value }}
+    steps:
+      - name: Check how every job ended
+        id: check
+        continue-on-error: true
+        uses: $/.github/actions/ci-result
+        with:
+          needs: ${{ toJSON(needs) }}
+
+      - name: Record that every job passed
+        id: passed
+        if: steps.check.outcome == 'success'
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
 
   # Packaging example apps (trimming, AOT, R8, wasm-opt) needs much of a runner's memory, so a caller can build them
   # apart from the libraries and tests. WinUI and MAUI Windows XAML compile only on Windows. The macOS job builds the

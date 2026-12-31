@@ -97,6 +97,8 @@ GitHub has few macOS runners to hand out, so one job does all the macOS work: it
 
 GitHub cancels a macOS job that waited about 15 minutes for a runner. The workflow then tries again by itself, in the same run: "Build and test on macOS (second try)" starts only when no runner took the first job, and a third and a fourth try follow the same way, with no wait in between. Four tries give GitHub about an hour to find a runner. On a run where the first job gets a runner, the other three are skipped. A job that ran and failed is never tried again. The "macOS result" job fails the run unless one try passed.
 
+GitHub reports the whole workflow as `abandoned` when a try got no runner, even when a later try passed. The job "Confirm every job passed after a macOS retry" then checks the other jobs and sets the `all-jobs-passed` output. The `ci-result` action accepts `abandoned` only with that output. Pass it `toJSON(needs)`, and pin the workflow and the action to the same commit.
+
 Intel Macs are near the end of their support, so no job runs on one by default. A repository that still needs an Intel build sets `macosIntelRunner` to an Intel image label, such as `macos-15-intel`. That adds a second job, "Build and test on macOS Intel", which builds and tests there.
 
 ### Example apps
