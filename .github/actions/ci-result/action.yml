@@ -1,5 +1,5 @@
 name: CI result
-description: Fail unless every job a workflow waits for succeeded or was skipped. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
+description: Fail unless every job a workflow waits for succeeded, was skipped or is a called workflow that confirms it passed. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
 
 inputs:
   needs:
@@ -16,14 +16,17 @@ runs:
     # GitHub can report results its documentation does not list, such as "abandoned" when no runner takes a job, so this
     # looks for the good results. Expressions cannot test every item of a list. The runner images include jq, so the
     # required check still needs no SDK or download to give its answer.
+    # A called workflow reports "abandoned" when no runner took one of its jobs, even a macOS try that a later try
+    # replaced. Its all-jobs-passed output is "true" only when it checked every other job itself, so that result counts
+    # with the output and never without it.
     - name: Read the job results
       id: results
       shell: bash
       env:
-        RESULTS: ${{ toJSON(fromJSON(inputs.needs).*.result) }}
+        NEEDS: ${{ inputs.needs }}
       run: >-
         jq --null-input --raw-output
-        'env.RESULTS | fromjson | "passed=\(length > 0 and all(.[]; . == "success" or . == "skipped"))", "found=\(unique | join(", "))"'
+        'env.NEEDS | fromjson | [.[]] | "passed=\(length > 0 and all(.[]; .result == "success" or .result == "skipped" or (.result == "abandoned" and .outputs."all-jobs-passed" == "true")))", "found=\(map(.result) | unique | join(", "))"'
         >> "$GITHUB_OUTPUT"
 
     - name: Fail when a job did not succeed
