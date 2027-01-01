@@ -6,7 +6,7 @@ inputs:
     description: 'zizmor version to download.'
     required: false
     # renovate: datasource=github-releases depName=zizmorcore/zizmor
-    default: '1.33.1'
+    default: '1.34.0'
   fail-on-findings:
     description: 'Fail the step when zizmor has findings. Set false to report them as warnings.'
     required: false
