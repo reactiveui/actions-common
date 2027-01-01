@@ -1,5 +1,5 @@
 name: CI result
-description: Fail unless every job a workflow waits for succeeded, was skipped or is a called workflow that confirms it passed. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
+description: Fail unless every job a workflow waits for succeeded or was skipped, or an abandoned result comes only from macOS tries that a later try replaced. A branch ruleset requires the single ci-result check that uses this, so a new job needs no ruleset change.
 
 inputs:
   needs:
@@ -17,25 +17,46 @@ runs:
     # looks for the good results. Expressions cannot test every item of a list. The runner images include jq, so the
     # required check still needs no SDK or download to give its answer.
     # A called workflow reports "abandoned" when no runner took one of its jobs, even a macOS try that a later try
-    # replaced. Its all-jobs-passed output is "true" only when it checked every other job itself, so that result counts
-    # with the output and never without it.
+    # replaced, and GitHub then drops the workflow's outputs. Only the list of the run's jobs tells the two apart.
     - name: Read the job results
       id: results
       shell: bash
       env:
-        NEEDS: ${{ inputs.needs }}
+        RESULTS: ${{ toJSON(fromJSON(inputs.needs).*.result) }}
       run: >-
         jq --null-input --raw-output
-        'env.NEEDS | fromjson | [.[]] | "passed=\(length > 0 and all(.[]; .result == "success" or .result == "skipped" or (.result == "abandoned" and .outputs."all-jobs-passed" == "true")))", "found=\(map(.result) | unique | join(", "))"'
+        'env.RESULTS | fromjson | "passed=\(length > 0 and all(.[]; . == "success" or . == "skipped"))", "abandoned=\(any(.[]; . == "abandoned") and all(.[]; IN("success", "skipped", "abandoned")))", "found=\(unique | join(", "))"'
         >> "$GITHUB_OUTPUT"
 
+    # A public repository lets any token read this list. A private one needs "actions: read".
+    - name: Check the jobs behind an abandoned result
+      id: jobs
+      if: steps.results.outputs.abandoned == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: >-
+        gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+        | jq --slurp --raw-output --from-file "$GITHUB_ACTION_PATH/judge-jobs.jq"
+        >> "$GITHUB_OUTPUT"
+
+    - name: Fail when the jobs could not be read
+      if: steps.results.outputs.abandoned == 'true' && steps.jobs.outcome != 'success'
+      shell: bash
+      run: |
+        echo "::error title=CI result::Could not read the jobs of this run, so its abandoned result cannot be checked. In a private repository, give the job that runs ci-result the permission actions: read."
+        echo "### ❌ CI result: could not read the jobs of this run (a private repository needs actions: read)" >> "$GITHUB_STEP_SUMMARY"
+        exit 1
+
     - name: Fail when a job did not succeed
-      if: steps.results.outputs.passed != 'true'
+      if: steps.results.outputs.passed != 'true' && steps.jobs.outputs.passed != 'true'
       shell: bash
       env:
         FOUND: ${{ steps.results.outputs.found }}
+        BAD: ${{ steps.jobs.outputs.bad || 'see the run' }}
       run: |
-        echo "::error title=CI result::A job this check waits for did not succeed. The job results were: $FOUND. Open this run for the cause."
+        echo "::error title=CI result::A job this check waits for did not succeed. The job results were: $FOUND. Jobs to look at: $BAD."
         echo "### ❌ CI result: a required job did not succeed (results: $FOUND)" >> "$GITHUB_STEP_SUMMARY"
         exit 1
 

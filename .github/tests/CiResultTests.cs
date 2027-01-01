@@ -12,171 +12,278 @@
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace ActionsCommon.Tests;
 
-/// <summary>Verifies which job results the CI result action accepts, by running its jq program. Needs jq.</summary>
+/// <summary>Verifies which results and jobs the CI result action accepts, by running its jq programs. Needs jq.</summary>
 public sealed class CiResultTests
 {
-    /// <summary>The result of a job that passed.</summary>
+    /// <summary>The conclusion of a job that passed.</summary>
     private const string Success = "success";
 
-    /// <summary>The result of a job that failed.</summary>
+    /// <summary>The conclusion of a job that failed.</summary>
     private const string Failure = "failure";
 
-    /// <summary>The result of a job that did not run.</summary>
+    /// <summary>The conclusion of a job that did not run.</summary>
     private const string Skipped = "skipped";
 
-    /// <summary>The result of a cancelled job or run.</summary>
+    /// <summary>The conclusion of a cancelled job, which GitHub also gives a job no runner took.</summary>
     private const string Cancelled = "cancelled";
 
-    /// <summary>The result GitHub reports when no runner took a job.</summary>
+    /// <summary>The result GitHub gives a called workflow when no runner took one of its jobs.</summary>
     private const string Abandoned = "abandoned";
 
-    /// <summary>The first line of the action's output when it accepts the results.</summary>
+    /// <summary>The line that accepts.</summary>
     private const string Accepted = "passed=true";
 
-    /// <summary>The first line of the action's output when it rejects the results.</summary>
+    /// <summary>The line that rejects.</summary>
     private const string Rejected = "passed=false";
 
-    /// <summary>The job of the shared build workflow that confirms a run after a macOS retry.</summary>
-    private const string ConfirmJob = "confirm-after-macos-retry";
+    /// <summary>A runner that took a job.</summary>
+    private const string Runner = "GitHub Actions 1000154097";
 
-    /// <summary>The job of a caller that calls the shared build workflow.</summary>
-    private const string BuildJob = "build";
+    /// <summary>The first macOS job of a called workflow.</summary>
+    private const string FirstTry = "build / Build and test on macOS";
 
-    /// <summary>The indentation of a job name in a workflow.</summary>
-    private const string JobIndent = "  ";
+    /// <summary>The second macOS try.</summary>
+    private const string SecondTry = "build / Build and test on macOS (second try)";
 
-    /// <summary>The start of one entry in a job's list of needs.</summary>
-    private const string NeedsEntry = "      - ";
+    /// <summary>The job that requires one macOS try to pass.</summary>
+    private const string MacResult = "build / macOS result";
 
-    /// <summary>Verifies the results that pass without any output.</summary>
-    /// <param name="result">The result of the second job.</param>
+    /// <summary>The status of a job that has ended.</summary>
+    private const string Completed = "completed";
+
+    /// <summary>The status of a job that is still running.</summary>
+    private const string Running = "in_progress";
+
+    /// <summary>The folder of the action, which is also the name of the job that uses it.</summary>
+    private const string ActionName = "ci-result";
+
+    /// <summary>A job that is not a macOS try.</summary>
+    private const string Linux = "build / Build and test on Linux";
+
+    /// <summary>Verifies which job results pass outright and which need the jobs of the run checked.</summary>
+    /// <param name="second">The result of the second job.</param>
+    /// <param name="passed">Whether the results pass.</param>
+    /// <param name="abandoned">Whether the jobs are checked.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Arguments(Success)]
-    [Arguments(Skipped)]
-    public async Task GoodResultsPass(string result) =>
-        await Assert.That(await JudgeAsync(Needs(Job("first", Success), Job("second", result)))).IsEqualTo(Accepted);
+    [Arguments(Success, Accepted, "abandoned=false")]
+    [Arguments(Skipped, Accepted, "abandoned=false")]
+    [Arguments(Failure, Rejected, "abandoned=false")]
+    [Arguments(Cancelled, Rejected, "abandoned=false")]
+    [Arguments(Abandoned, Rejected, "abandoned=true")]
+    public async Task ResultsAreReadFromTheNeedsContext(string second, string passed, string abandoned)
+    {
+        var lines = await JudgeResultsAsync($$"""["success", "{{second}}"]""");
 
-    /// <summary>Verifies that a called workflow that confirms its jobs passed is accepted when it reports "abandoned".</summary>
-    /// <returns>A task representing the asynchronous test.</returns>
-    [Test]
-    public async Task AbandonedWorkflowThatConfirmsItsJobsPasses() =>
-        await Assert.That(await JudgeAsync(Needs(Job(BuildJob, Abandoned, "true")))).IsEqualTo(Accepted);
+        await Assert.That(lines[0]).IsEqualTo(passed);
+        await Assert.That(lines[1]).IsEqualTo(abandoned);
+    }
 
-    /// <summary>Verifies that no result other than "abandoned" is accepted because of the output.</summary>
-    /// <param name="result">The result of the called workflow.</param>
+    /// <summary>Verifies that an abandoned result next to a failure or a cancellation is not checked further.</summary>
+    /// <param name="other">The other result.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     [Arguments(Failure)]
     [Arguments(Cancelled)]
-    [Arguments("unknown")]
-    public async Task ConfirmationDoesNotExcuseOtherResults(string result) =>
-        await Assert.That(await JudgeAsync(Needs(Job(BuildJob, result, "true")))).IsEqualTo(Rejected);
+    public async Task AbandonedNextToAnotherBadResultFails(string other)
+    {
+        var lines = await JudgeResultsAsync($$"""["abandoned", "{{other}}"]""");
 
-    /// <summary>Verifies that "abandoned" fails without the confirmation, as when every macOS try got no runner.</summary>
-    /// <param name="output">The all-jobs-passed output, or an empty string for none.</param>
+        await Assert.That(lines[1]).IsEqualTo("abandoned=false");
+    }
+
+    /// <summary>Verifies that a later try that passed replaces the tries no runner took, while this check still runs.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Arguments("")]
-    [Arguments("false")]
-    public async Task AbandonedWithoutConfirmationFails(string output) =>
-        await Assert.That(await JudgeAsync(Needs(Job(BuildJob, Abandoned, output)))).IsEqualTo(Rejected);
+    public async Task ReplacedTriesPass() =>
+        await Assert.That(await JudgeJobsAsync(
+            Untaken(FirstTry),
+            Untaken(SecondTry),
+            Untaken("build / Build and test on macOS (third try)"),
+            Taken("build / Build and test on macOS (fourth try)", Success),
+            Taken(MacResult, Success),
+            Taken(Linux, Success),
+            Job("build / Test on an Android emulator", Completed, Skipped, string.Empty, 0),
+            Job(ActionName, Running, string.Empty, Runner, 1))).IsEqualTo(Accepted);
 
-    /// <summary>Verifies that one confirmed workflow does not excuse another job.</summary>
+    /// <summary>Verifies that a retry in which no try passed fails.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task ConfirmationCoversOnlyItsOwnWorkflow() =>
-        await Assert.That(await JudgeAsync(Needs(Job(BuildJob, Abandoned, "true"), Job("other", Abandoned)))).IsEqualTo(Rejected);
+    public async Task EveryTryWithoutARunnerFails() =>
+        await Assert.That(await JudgeJobsAsync(
+            Untaken(FirstTry),
+            Untaken(SecondTry),
+            Untaken("build / Build and test on macOS (third try)"),
+            Untaken("build / Build and test on macOS (fourth try)"),
+            Taken(MacResult, Failure))).IsEqualTo(Rejected);
 
-    /// <summary>Verifies that a workflow that waits for nothing does not pass.</summary>
+    /// <summary>Verifies that any other job that did not succeed fails a run whose tries were replaced.</summary>
+    /// <param name="conclusion">How the job ended.</param>
+    /// <param name="runner">The runner that took it, or an empty string for none.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task NoJobsFails() => await Assert.That(await JudgeAsync("{}")).IsEqualTo(Rejected);
+    [Arguments(Failure, Runner)]
+    [Arguments(Cancelled, Runner)]
+    [Arguments(Cancelled, "")]
+    public async Task AnotherBadJobFails(string conclusion, string runner) =>
+        await Assert.That(await JudgeJobsAsync(
+            Untaken(FirstTry),
+            Taken(SecondTry, Success),
+            Taken(MacResult, Success),
+            Job(Linux, Completed, conclusion, runner, runner.Length is 0 ? 0 : 1))).IsEqualTo(Rejected);
 
-    /// <summary>
-    /// Verifies the results the confirming job can see: it accepts a passing run and rejects a failure, a cancelled job
-    /// or a job no runner took.
-    /// </summary>
-    /// <param name="linux">The result of a job other than the macOS tries.</param>
+    /// <summary>Verifies that a try a runner took is never excused, as when a person cancels it while it runs.</summary>
+    /// <param name="conclusion">How the try ended.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(Failure)]
+    [Arguments(Cancelled)]
+    public async Task TryThatRanAndDidNotPassFails(string conclusion) =>
+        await Assert.That(await JudgeJobsAsync(Untaken(FirstTry), Taken(SecondTry, conclusion), Taken(MacResult, Success)))
+            .IsEqualTo(Rejected);
+
+    /// <summary>Verifies that a try cancelled while it waited fails when the macOS result job did not pass.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task CancelledRunFails() =>
+        await Assert.That(await JudgeJobsAsync(Untaken(FirstTry), Job(MacResult, Completed, Skipped, string.Empty, 0)))
+            .IsEqualTo(Rejected);
+
+    /// <summary>Verifies that one called workflow's macOS result does not excuse the tries of another.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task MacResultCoversOnlyItsOwnWorkflow() =>
+        await Assert.That(await JudgeJobsAsync(
+            Untaken(FirstTry),
+            Taken(MacResult, Success),
+            Untaken("other / Build and test on macOS"),
+            Taken("other / macOS result", Failure))).IsEqualTo(Rejected);
+
+    /// <summary>Verifies that a job of a retried workflow that the list still shows as running is not ignored.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task UnfinishedJobOfARetriedWorkflowFails() =>
+        await Assert.That(await JudgeJobsAsync(
+            Untaken(FirstTry),
+            Taken(MacResult, Success),
+            Job(Linux, Running, string.Empty, Runner, 1))).IsEqualTo(Rejected);
+
+    /// <summary>Verifies that an abandoned result fails when no replaced try explains it.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task NoReplacedTryFails() =>
+        await Assert.That(await JudgeJobsAsync(Taken(Linux, Success), Taken(MacResult, Success))).IsEqualTo(Rejected);
+
+    /// <summary>Verifies that the pages of a long list are read as one, and that a list with jobs missing fails.</summary>
+    /// <param name="total">The number of jobs GitHub says the attempt has.</param>
     /// <param name="expected">The verdict.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Arguments(Success, Accepted)]
-    [Arguments(Failure, Rejected)]
-    [Arguments(Cancelled, Rejected)]
-    [Arguments(Abandoned, Rejected)]
-    public async Task ConfirmingJobRejectsEveryBadJob(string linux, string expected) =>
-        await Assert.That(await JudgeAsync(Needs(Job("build-macos-result", Success), Job("build-unix", linux)))).IsEqualTo(expected);
+    [Arguments(2, Accepted)]
+    [Arguments(3, Rejected)]
+    public async Task EveryPageIsRead(int total, string expected)
+    {
+        var pages = $"{Page(total, Untaken(FirstTry))}{Page(total, Taken(MacResult, Success))}";
 
-    /// <summary>Verifies that the confirming job waits for every job of the shared build workflow but the macOS tries.</summary>
+        await Assert.That((await RunJqAsync(JobsArguments(), pages, null))[0]).IsEqualTo(expected);
+    }
+
+    /// <summary>Verifies that an error answer from GitHub instead of a list fails.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task ConfirmingJobWaitsForEveryJob()
+    public async Task ErrorAnswerFails()
     {
-        var lines = await File.ReadAllLinesAsync(RepositoryFile("workflows", "workflow-common-setup-and-build.yml"));
-        List<string> expected = [];
-        foreach (var job in JobNames(lines))
-        {
-            if (job is not ConfirmJob && (job is "build-macos-result" || !job.StartsWith("build-macos", StringComparison.Ordinal)))
-            {
-                expected.Add(job);
-            }
-        }
+        var lines = await RunJqAsync(JobsArguments(), """{"message": "Resource not accessible by integration"}""", null);
 
-        await Assert.That(NeedsOf(lines, ConfirmJob)).IsEquivalentTo(expected);
+        await Assert.That(lines[0]).IsEqualTo(Rejected);
     }
 
-    /// <summary>Lists the jobs of a workflow.</summary>
-    /// <param name="lines">The lines of the workflow.</param>
-    /// <returns>The job names.</returns>
-    private static List<string> JobNames(string[] lines)
-    {
-        List<string> jobs = [];
-        for (var index = Array.IndexOf(lines, "jobs:") + 1; index < lines.Length; index++)
-        {
-            if (lines[index] is [' ', ' ', not (' ' or '#'), .., ':'])
-            {
-                jobs.Add(lines[index][JobIndent.Length..^1]);
-            }
-        }
-
-        return jobs;
-    }
-
-    /// <summary>Lists the jobs that a job of a workflow waits for, written one to a line.</summary>
-    /// <param name="lines">The lines of the workflow.</param>
-    /// <param name="job">The job name.</param>
-    /// <returns>The names in its needs.</returns>
-    private static List<string> NeedsOf(string[] lines, string job)
-    {
-        List<string> needs = [];
-        var start = Array.IndexOf(lines, "    needs:", Array.IndexOf(lines, $"{JobIndent}{job}:"));
-        for (var index = start + 1; lines[index].StartsWith(NeedsEntry, StringComparison.Ordinal); index++)
-        {
-            needs.Add(lines[index][NeedsEntry.Length..]);
-        }
-
-        return needs;
-    }
-
-    /// <summary>Writes one entry of a needs context.</summary>
+    /// <summary>Writes a job that a runner took.</summary>
     /// <param name="name">The job name.</param>
-    /// <param name="result">The job result.</param>
-    /// <param name="allJobsPassed">The all-jobs-passed output, or an empty string for no outputs.</param>
-    /// <returns>The JSON member.</returns>
-    private static string Job(string name, string result, string allJobsPassed = "")
+    /// <param name="conclusion">How it ended.</param>
+    /// <returns>The job.</returns>
+    private static string Taken(string name, string conclusion) => Job(name, Completed, conclusion, Runner, 1);
+
+    /// <summary>Writes a job that no runner took, as GitHub lists it.</summary>
+    /// <param name="name">The job name.</param>
+    /// <returns>The job.</returns>
+    private static string Untaken(string name) => Job(name, Completed, Cancelled, string.Empty, 0);
+
+    /// <summary>Writes one job of a job list.</summary>
+    /// <param name="name">The job name.</param>
+    /// <param name="status">Its status.</param>
+    /// <param name="conclusion">How it ended.</param>
+    /// <param name="runner">Its runner.</param>
+    /// <param name="steps">The number of steps it ran.</param>
+    /// <returns>The job.</returns>
+    private static string Job(string name, string status, string conclusion, string runner, int steps)
     {
-        var outputs = allJobsPassed is "" ? string.Empty : $"\"all-jobs-passed\": \"{allJobsPassed}\"";
-        return $"\"{name}\": {{ \"result\": \"{result}\", \"outputs\": {{ {outputs} }} }}";
+        var list = steps is 0 ? string.Empty : "{}";
+        return $$"""{"name": "{{name}}", "status": "{{status}}", "conclusion": "{{conclusion}}", "runner_name": "{{runner}}", "steps": [{{list}}]}""";
     }
 
-    /// <summary>Writes a needs context.</summary>
-    /// <param name="jobs">Its members.</param>
-    /// <returns>The JSON object.</returns>
-    private static string Needs(params string[] jobs) => $"{{ {string.Join(", ", jobs)} }}";
+    /// <summary>Writes one page of a job list.</summary>
+    /// <param name="total">The number of jobs in the whole list.</param>
+    /// <param name="jobs">The jobs of this page.</param>
+    /// <returns>The page.</returns>
+    private static string Page(int total, params string[] jobs) =>
+        $$"""{"total_count": {{total}}, "jobs": [{{string.Join(',', jobs)}}]}""";
+
+    /// <summary>The arguments that run the job list program as the action does.</summary>
+    /// <returns>The arguments.</returns>
+    private static string[] JobsArguments() =>
+        ["--slurp", "--raw-output", "--from-file", RepositoryFile("actions", Path.Combine(ActionName, "judge-jobs.jq"))];
+
+    /// <summary>Judges a job list of one page.</summary>
+    /// <param name="jobs">The jobs.</param>
+    /// <returns>The line that says whether the jobs pass.</returns>
+    private static async Task<string> JudgeJobsAsync(params string[] jobs) =>
+        (await RunJqAsync(JobsArguments(), Page(jobs.Length, jobs), null))[0];
+
+    /// <summary>Runs the program of the action over the results of a needs context.</summary>
+    /// <param name="results">The results, as a JSON array.</param>
+    /// <returns>The output lines.</returns>
+    private static async Task<string[]> JudgeResultsAsync(string results)
+    {
+        var program = string.Empty;
+        foreach (var line in await File.ReadAllLinesAsync(RepositoryFile("actions", Path.Combine(ActionName, "action.yml"))))
+        {
+            if (line.Trim() is ['\'', 'e', 'n', 'v', '.', .. var rest, '\''])
+            {
+                program = $"env.{new string(rest)}";
+            }
+        }
+
+        return await RunJqAsync(["--null-input", "--raw-output", program], string.Empty, results);
+    }
+
+    /// <summary>Runs jq.</summary>
+    /// <param name="arguments">Its arguments.</param>
+    /// <param name="input">Its standard input.</param>
+    /// <param name="results">The RESULTS environment variable, if any.</param>
+    /// <returns>The output lines.</returns>
+    private static async Task<string[]> RunJqAsync(string[] arguments, string input, string? results)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var start = new ProcessStartInfo("jq", arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new UTF8Encoding(false) };
+        if (results is not null)
+        {
+            start.Environment["RESULTS"] = results;
+        }
+
+        using var process = Process.Start(start)!;
+        await process.StandardInput.WriteAsync(input.AsMemory(), timeout.Token);
+        process.StandardInput.Close();
+        var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var status = await process.WaitForExitStatusAsync(timeout.Token);
+
+        await Assert.That(status is { ExitCode: 0, Signal: null }).IsTrue();
+        return output.ReplaceLineEndings("\n").Split('\n');
+    }
 
     /// <summary>
     /// Finds a file under the .github folder, walking up from the workspace, the working directory and this file. A CI
@@ -204,35 +311,5 @@ public sealed class CiResultTests
         }
 
         throw new FileNotFoundException("Could not find the file in this checkout.", relative);
-    }
-
-    /// <summary>Runs the jq program of the action over a needs context.</summary>
-    /// <param name="needs">The needs context.</param>
-    /// <returns>The line that says whether the results pass.</returns>
-    private static async Task<string> JudgeAsync(string needs)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-        var lines = await File.ReadAllLinesAsync(RepositoryFile("actions", Path.Combine("ci-result", "action.yml")), timeout.Token);
-        var program = string.Empty;
-        foreach (var line in lines)
-        {
-            if (line.Trim() is ['\'', 'e', 'n', 'v', '.', .. var rest, '\''])
-            {
-                program = $"env.{new string(rest)}";
-            }
-        }
-
-        var start = new ProcessStartInfo("jq") { RedirectStandardOutput = true };
-        start.ArgumentList.Add("--null-input");
-        start.ArgumentList.Add("--raw-output");
-        start.ArgumentList.Add(program);
-        start.Environment["NEEDS"] = needs;
-
-        using var process = Process.Start(start)!;
-        var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var status = await process.WaitForExitStatusAsync(timeout.Token);
-
-        await Assert.That(status is { ExitCode: 0, Signal: null }).IsTrue();
-        return output.AsSpan()[..output.IndexOf('\n', StringComparison.Ordinal)].TrimEnd().ToString();
     }
 }
